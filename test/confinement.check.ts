@@ -332,6 +332,8 @@ console.log('\n--- a line of code put together and inserted into a file is text,
     ['added with +=', [`$c = Get-Content '${P}' -Raw`, `$c += ${DQ}`, `Set-Content -Path '${P}' -Value $c`].join(NL)],
     ['a list of lines with the line between', [`$lines = Get-Content '${P}'`, `$new = $lines[0..9] + ${DQ} + $lines[10..($lines.Length - 1)]`, `Set-Content -Path '${P}' -Value $new`].join(NL)],
     ['-replace with the replacement in a variable', [`$c = Get-Content '${P}' -Raw`, `$replacement = '$1' + "\`n" + ${DQ}`, `$c = $c -replace '(export interface DataDrivenSuite \\{)', $replacement`, `Set-Content '${P}' -Value $c -NoNewline`].join(NL)],
+    // the command refused at work, word for word (Attempt 2, Iteration 1, Step 1 of 2026-12-04)
+    ['the command refused at work', String.raw`$p='rules-engine/src/tests/api/e2e/fixtures/data-driven/types.ts'; $s=Get-Content $p -Raw; $old='      readonly documentInputValidators?: Readonly<Record<string, InputSchemaValidator>>'; $new="      readonly inputSchemaV2Routes?: Readonly<Record<string, import('../infrastructure/input-schema-v2-validator').InputSchemaV2Family>>` + '`r`n' + String.raw`$old"; if (-not $s.Contains($old)) { throw 'Expected type insertion point not found' }; $s=$s.Replace($old,$new); $encoding=New-Object System.Text.UTF8Encoding($false); $file=[System.IO.File]; $file::WriteAllText((Resolve-Path $p).Path,$s,$encoding)`],
     ['joined with [string]::Join', [`$parts = @('// routes', ${DQ})`, `$text = [string]::Join("\`n", $parts)`, `Add-Content -Path '${P}' -Value $text`].join(NL)],
   ] as const) {
     check(`runs: ${what}`, confinementRefusal(cmd, c), null);
