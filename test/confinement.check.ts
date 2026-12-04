@@ -263,5 +263,55 @@ console.log('\n--- a replacement made in the text written into a file is text, n
   }
 }
 
+console.log('\n--- an import searched for, compared or printed is text, not a path (2026-12-04, at work) ---');
+{
+  /*
+   * `../infrastructure/dps-enrichement` from a TypeScript import was refused as climbing out of the project to
+   * C:\Projects\infrastructure\…: the command only looked for it. An import is relative to its file, and a pattern,
+   * a compared text or a printed one is not opened at all.
+   */
+  const IMP = `'../infrastructure/dps-enrichement'`;
+  check('the old reading of it: the specifier alone, as an argument, is a path', confinementRefusal(`Get-Content ${IMP}`, c) !== null, true);
+  for (const [what, cmd] of [
+    ['Select-String -Pattern', `Select-String -Path src\\*.ts -Pattern "from ${IMP}"`],
+    ['Select-String, the pattern positional', `Get-ChildItem src -Recurse -Filter *.ts | Select-String ${IMP}`],
+    ['Select-String, -SimpleMatch and the path after', `Select-String -SimpleMatch ${IMP} -Path src\\a.ts`],
+    ['git grep', `git grep -n "../infrastructure/dps-enrichement" -- src`],
+    ['git grep -e', `git grep -n -e ${IMP} src`],
+    ['rg with a glob first', `rg -n -g '*.ts' "../infrastructure/dps-enrichement" src`],
+    ['grep -rn', `grep -rn "../infrastructure/dps-enrichement" src`],
+    ['findstr', `findstr /s /n "../infrastructure/dps-enrichement" *.ts`],
+    ['git log -S', `git log -S "../infrastructure/dps-enrichement" --oneline`],
+    ['-match', `Get-Content src\\a.ts | Where-Object { $_ -match "\\.\\./infrastructure/dps-enrichement" }`],
+    ['-notlike', `if ($line -notlike "*../infrastructure/dps-enrichement*") { 'no' }`],
+    ['-eq', `$spec -eq ${IMP}`],
+    ['.Contains(', `(Get-Content src\\a.ts -Raw).Contains(${IMP})`],
+    ['.StartsWith(', `$s.StartsWith('../infrastructure')`],
+    ['[regex]::IsMatch', `[regex]::IsMatch((Get-Content src\\a.ts -Raw), '\\.\\./infrastructure/dps-enrichement')`],
+    ['Write-Host', `Write-Host "import from ${IMP}"`],
+    ['Write-Output into nothing', `Write-Output "import { x } from ${IMP};"`],
+    ['a text piped into Set-Content', `"import { x } from ${IMP};" | Set-Content src\\a.ts`],
+    ['an array piped into Add-Content', `@("import { x } from ${IMP};", "export {}") | Add-Content src\\a.ts`],
+    ['a text redirected into a file', `"import { x } from ${IMP};" > src\\a.ts`],
+  ] as const) {
+    check(`runs: ${what}`, confinementRefusal(cmd, c), null);
+  }
+  for (const [what, cmd] of [
+    ['a file searched outside', `Select-String -Path ..\\..\\..\\secret.txt -Pattern 'x'`],
+    ['a folder searched outside by rg', `rg "x" ..\\..\\..\\outside`],
+    ['a folder searched outside by git grep', `git grep -n "x" -- ..\\..\\..\\outside`],
+    ['grep -f reads its patterns from a file', `grep -f '..\\..\\..\\patterns.txt' src`],
+    ['a file read and compared', `(Get-Content ..\\..\\..\\secret.txt) -match 'x'`],
+    ['a text with $(…) runs that code', `Write-Host "$(Get-Content ..\\..\\..\\secret.txt)"`],
+    ['$(…) in a pattern runs too', `Select-String -Pattern "$(Get-Content ..\\..\\..\\secret.txt)" -Path a.ts`],
+    ['a printed path piped into a command', `Write-Output '..\\..\\..\\secret.txt' | Get-Content`],
+    ['a text given to a command that reads it', `Get-Content '..\\..\\..\\secret.txt' | Set-Content a.txt`],
+    ['a text in parentheses given to a command', `Get-Content ('..\\..\\..\\secret.txt') > a.txt`],
+    ['the file written to is still read', `"hi" | Set-Content ..\\..\\..\\outside.txt`],
+  ] as const) {
+    check(`refused: ${what}`, confinementRefusal(cmd, c) !== null, true);
+  }
+}
+
 console.log('\nwrong:', wrong, '(expect 0)');
 if (wrong > 0) process.exitCode = 1;

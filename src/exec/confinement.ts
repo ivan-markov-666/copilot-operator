@@ -201,7 +201,7 @@ function withoutWrittenText(command: string): string {
     const name = m[1]!;
     if (contentOnly(name)) line = line.replace(m[0], () => `$${name} = ''`);
   }
-  return withoutReplacedText(line, contentOnly);
+  return withoutPatternText(withoutReplacedText(line, contentOnly));
 }
 
 /** `-replace`, `-creplace`, `-ireplace` and `.Replace(`: where a replacement's text follows. */
@@ -305,6 +305,48 @@ function withoutReplacedText(line: string, contentOnly: (name: string) => boolea
   let out = line;
   for (const [s, e] of blank.sort((a, b) => b[0] - a[0])) out = `${out.slice(0, s)}''${out.slice(e)}`;
   return out;
+}
+
+/*
+ * Text that a command only compares, searches for or prints — never opens (2026-12-04, at work: an import corrected or
+ * looked for, `from '../infrastructure/dps-enrichement'`, was refused as climbing out of the project to
+ * C:\Projects\infrastructure\…: the specifier is relative to the file that imports it, and here it was not a path at all).
+ * Taken out: the operand of -Pattern, -match, -like, -contains, -in, -eq, -ne, -split and their c/i/not forms; of
+ * .Contains( .IndexOf( .LastIndexOf( .StartsWith( .EndsWith( .Split( .Equals( and [regex]::…; the pattern of a search
+ * tool (Select-String, git grep, rg, grep, findstr, git log -S/-G); what Write-Host prints, and what Write-Output/echo
+ * print into nothing or into a file; and a text that starts a statement and is piped or redirected into a file. A text
+ * in double quotes holding `$(…)` runs that code, so it is always read; and so is every path a command opens.
+ */
+const TEXTS = String.raw`(?:${TEXT_VALUE}(?:\s*,\s*${STRING})*)`;
+/** a double-quoted text (or here-string) with `$(…)` in it: that part is code, which runs */
+const expands = (text: string) => /(?:^|[^`])\$\(/.test(text) && /^@?\(?\s*@?"/.test(text);
+/** a search tool's option that takes a value (a file, a glob, a count): never a plain switch before the pattern */
+const VALUE_OPTION = String.raw`(?:Path|LiteralPath|Include|Exclude|Encoding|Context|f|-file|g|t|T|A|B|C|m|-glob|-type|-type-not|-max-count|-context|-after-context|-before-context)`;
+const PATTERN_LEAD = new RegExp(
+  String.raw`(-Pattern\s+|-[ci]?(?:not)?(?:match|like|contains|in)\s+|-[ci]?(?:eq|ne|split)\s+|` +
+    String.raw`\.(?:Contains|IndexOf|LastIndexOf|StartsWith|EndsWith|Split|Equals)\s*\(\s*|` +
+    String.raw`\[regex\]::(?:Match|Matches|IsMatch|Split)\s*\((?:[^,()]|\([^()]*\))*,\s*|\[regex\]::Escape\s*\(\s*|` +
+    String.raw`\bgit\s+(?:log|diff|show)\b[^;|&\n]*?\s-[SG]\s*|` +
+    String.raw`\b(?:git\s+(?:-C\s+(?:${STRING}|\S+)\s+)?grep|rg|e?grep|findstr|Select-String|sls|ag|ack)\b` +
+    String.raw`(?:\s+(?:-${VALUE_OPTION}\s+(?:${STRING}|[^\s;|&()]+)|-e|--regexp|[-/](?!${VALUE_OPTION}(?![\w-]))[\w-]+(?:[=:](?:${STRING}|[^\s;|&()]+))?))*\s+|` +
+    String.raw`\bWrite-Host\b(?:\s+-\w+(?:\s+[^\s;|&()'"-]\S*)?)*\s+)(${TEXTS})`,
+  'gi',
+);
+/** Write-Output / echo: the text printed, when it goes nowhere or into a file (piped on into a command it may be a path) */
+const PRINTED = new RegExp(
+  String.raw`(\b(?:Write-Output|echo)\s+)(${TEXTS})(?=\s*(?:$|[;}\n]|>>?|\|\s*(?:Set-Content|Add-Content|Out-File|Tee-Object)\b))`,
+  'gim',
+);
+/** a text that starts a statement and is written into a file: `'…' | Set-Content f`, `"…" > f` */
+const PIPED_TEXT = new RegExp(
+  String.raw`(?<=(?:^|[;{(\n=])\s*)(${TEXTS})(?=\s*(?:>>?|\|\s*(?:Set-Content|Add-Content|Out-File|Tee-Object)\b))`,
+  'gi',
+);
+function withoutPatternText(line: string): string {
+  return line
+    .replace(PATTERN_LEAD, (m, lead: string, text: string) => (expands(text) ? m : `${lead}''`))
+    .replace(PRINTED, (m, lead: string, text: string) => (expands(text) ? m : `${lead}''`))
+    .replace(PIPED_TEXT, (m: string) => (expands(m) ? m : "''"));
 }
 
 /** Every whitespace- or separator-delimited token, quoted content split the same way. */
