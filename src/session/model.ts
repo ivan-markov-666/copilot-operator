@@ -1218,7 +1218,7 @@ export type Session = {
    */
   rewindNote?: string;
   /** The messages a going-back took out of the conversation, kept on the record with the safety photograph. */
-  rewound?: Array<{ at: string; toBefore: string; safety: string; tasks: Task[] }>;
+  rewound?: Array<{ at: string; toBefore: string; safety: string; tasks: Task[]; /** Inside the message: to before her message n, or the lead's subtask n (2026-12-03). */ part?: { send?: number; subtask?: number } }>;
   /**
    * The name of the plan this session was imported from, if any. Offered as the run's name
    * when the session is started, so a run is called what its plan was called.
@@ -1485,6 +1485,8 @@ export type KerriganRound = {
     taskId?: string;
     status?: TaskStatus;
     summary?: string;
+    /** Undone by going back to before it, or to before one of hers before it (2026-12-03): when. */
+    undone?: string;
   };
   /** A card of the chat: what it asked, and what was answered — by her, or by the operator before her. */
   card?: {
@@ -1592,6 +1594,8 @@ export type LeadRound = {
     attempts?: SubtaskAttempt[];
     maxAttempts?: number;
     report?: string;
+    /** Undone by going back to before it, or to before a subtask before it (2026-12-03): when. */
+    undone?: string;
   };
   /** The question it asked the operator, and the answer it got. */
   question?: { text: string; why?: string; options?: string[]; multiple?: boolean; answer?: string; chosen?: string[]; at?: string; by?: 'kerrigan' };

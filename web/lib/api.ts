@@ -725,7 +725,7 @@ export type KerriganRound = {
   understanding?: string;
   notes?: string;
   sources?: string[];
-  send?: { n: number; title: string; prompt: string; chat: 'new' | 'same'; planMode: boolean; twoChats: boolean; review: boolean; skill?: string; fixed?: Array<'planMode' | 'twoChats' | 'review' | 'skill'>; sessionId?: string; taskId?: string; status?: TaskStatus; summary?: string };
+  send?: { n: number; title: string; prompt: string; chat: 'new' | 'same'; planMode: boolean; twoChats: boolean; review: boolean; skill?: string; fixed?: Array<'planMode' | 'twoChats' | 'review' | 'skill'>; sessionId?: string; taskId?: string; status?: TaskStatus; summary?: string; undone?: string };
   card?: { id: string; kind: 'question' | 'plan' | 'retry'; sessionId: string; taskId: string; actor?: Actor; text: string; options?: string[]; answer?: string; by?: 'kerrigan' | 'operator'; yours?: { why: string; suggestion?: string } };
   question?: { text: string; why?: string; options: string[]; multiple?: boolean; answer?: string };
   report?: string;
@@ -985,7 +985,7 @@ export type LeadRound = {
   understanding?: string;
   notes?: string;
   /** `taskId` is the latest attempt's; `attempts` once there was more than one way to end (2026-10-25). */
-  subtask?: { n: number; taskId: string; title: string; readOnly?: boolean; fresh?: boolean; attempts?: SubtaskAttempt[]; maxAttempts?: number };
+  subtask?: { n: number; taskId: string; title: string; readOnly?: boolean; fresh?: boolean; attempts?: SubtaskAttempt[]; maxAttempts?: number; undone?: string };
   question?: { text: string; why?: string; options?: string[]; multiple?: boolean; answer?: string; chosen?: string[]; at?: string; by?: 'kerrigan' };
   /** This reply made the list of subtasks or changed it: its version, how many came and went, how many in all. */
   ledger?: { revision: number; added: number; removed: number; total: number };
@@ -1628,6 +1628,9 @@ export const api = {
   /** Back to before a message: the folder as it was then; that message and the ones after it taken out. */
   chatRewind: (threadId: string, taskId: string) =>
     call<{ ok: boolean; message: string; text: string; safety?: string }>(`/chat/${threadId}/rewind`, { method: 'POST', body: JSON.stringify({ taskId }) }),
+  /** Back to before one of Kerrigan's messages, or one of the lead's subtasks, inside a message of the operator's (2026-12-03). */
+  chatRewindPart: (threadId: string, taskId: string, part: { send: number } | { subtask: number }) =>
+    call<{ ok: boolean; message: string; safety?: string }>(`/chat/${threadId}/rewind`, { method: 'POST', body: JSON.stringify({ taskId, ...part }) }),
   /** The session's recent events, newest last. */
   sessionEvents: (id: string) => call<SessionEvent[]>(`/sessions/${id}/events`),
   /** A plan waiting for approval: approve (with a note), ask for another (saying what to change), or stop the task. */

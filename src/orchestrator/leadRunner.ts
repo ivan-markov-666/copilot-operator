@@ -559,6 +559,14 @@ export async function runLeadTask(transport: ChatTransport, session: Session, ta
     await store.updateTask(worker.id, made.id, (t) => {
       t.fromLead = { sessionId: session.id, taskId: task.id, n };
     });
+    // Gone back to before work the worker did (2026-12-03): told with its next subtask.
+    const back = (await store.getSession(worker.id))?.rewindNote;
+    if (back) {
+      await store.addTaskNote(worker.id, made.id, back);
+      await store.updateSession(worker.id, (s) => {
+        s.rewindNote = undefined;
+      });
+    }
     // The attempt at work is the subtask's task the chat shows, from its first command.
     const sub = currentRound!.subtask!;
     sub.taskId = made.id;

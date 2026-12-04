@@ -305,6 +305,65 @@ await scenario('the same chat carried on; a reply in the wrong shape sent back; 
 });
 
 /*
+ * At work, 2026-12-03: a migration in stages was one message of the person's, and Kerrigan's messages to her chat its
+ * stages. Going back could only be to before the person's message — every stage undone, the branch as it began. Now to
+ * before one of hers: the stages before it stay, and her conversation and the chat are told what was undone.
+ */
+await scenario('back to before one of her messages: what came before it stays, and both conversations are told', { execution: { mode: 'unattended', isolation: 'none-accepted' } }, async (h) => {
+  const sent = await h.call<Sent>('POST', '/chat', { text: 'Do the migration in two stages: stage1.txt, then stage2.txt.', model: 'Think deeper', kerrigan: true, chatModel: 'Think deeper' });
+  h.chat.script(
+    reply.kerrigan.send('Stage 1: write stage1.txt holding one.', { understanding: 'Goal: two stages.', title: 'Stage 1' }),
+    reply.steps(write('stage1.txt', 'one')),
+    reply.done(),
+    reply.kerrigan.send('Stage 2: write stage2.txt holding two, and make stage1.txt hold one, done.', { chat: 'same', title: 'Stage 2' }),
+    reply.steps(write('stage2.txt', 'two'), write('stage1.txt', 'one, done')),
+    reply.done(),
+    reply.kerrigan.done('Both stages are done: stage1.txt and stage2.txt are written.'),
+  );
+  t.check('it starts', (await h.call<{ started: boolean }>('POST', `/sessions/${sent.threadId}/start`, { mode: 'unattended' })).started, true);
+  await h.idle();
+  const file = (p: string): string | null => (existsSync(join(h.repo, p)) ? readFileSync(join(h.repo, p), 'utf8').trim() : null);
+  const job = (await sessionOf(h, sent.threadId)).tasks[0]!;
+  t.check('both stages done', [job.status, file('stage1.txt'), file('stage2.txt')], ['done', 'one, done', 'two']);
+  const chatId = job.kerrigan!.rounds.find((r) => r.send)!.send!.sessionId!;
+
+  t.check('a message of hers that is not there: refused', (await h.raw('POST', `/chat/${sent.threadId}/rewind`, { taskId: job.id, send: 9 })).status, 400);
+  const back = await h.call<{ ok: boolean; safety: string }>('POST', `/chat/${sent.threadId}/rewind`, { taskId: job.id, send: 2 });
+  t.check('back to before her second message: stage 1 as it left it, no stage 2', [back.ok, file('stage1.txt'), file('stage2.txt')], [true, 'one', null]);
+  t.truthy('the folder as it was is kept in a safety record', h.git('show', `${back.safety}:stage2.txt`).trim() === 'two', back.safety);
+  const after = await sessionOf(h, sent.threadId);
+  const sends = after.tasks[0]!.kerrigan!.rounds.filter((r) => r.send).map((r) => [r.send!.n, !!(r.send as { undone?: string }).undone]);
+  t.check('the person\'s message stays, her second message marked undone, the first not', [after.tasks.length, sends], [1, [[1, false], [2, true]]]);
+  t.check('and it is on the record', (after as { rewound?: Array<{ part?: unknown }> }).rewound?.at(-1)?.part, { send: 2 });
+
+  // The next message of the person's tells her; her next message to the chat tells the chat.
+  let toHer = '';
+  let toChat = '';
+  h.chat.script(
+    (m) => {
+      toHer = m.text;
+      return reply.kerrigan.send('Stage 2 again: write stage2.txt holding 2.', { chat: 'same', title: 'Stage 2 again', understanding: 'Goal: stage 2 again, with 2.' });
+    },
+    (m) => {
+      toChat = m.text;
+      return reply.steps(write('stage2.txt', '2'));
+    },
+    reply.done(),
+    reply.kerrigan.done('Stage 2 is done again: stage2.txt holds 2.'),
+  );
+  await h.call('POST', '/chat', { text: 'Do stage 2 again, with 2.', threadId: sent.threadId });
+  await h.call('POST', `/sessions/${sent.threadId}/start`, { mode: 'unattended' });
+  await h.idle();
+  t.truthy('she is told what was undone, and that stage 1 stays', toHer.includes('went back to before Kerrigan\'s message 2 ("Stage 2")') && toHer.includes('What came before it stays'), toHer.slice(-900));
+  t.truthy('the chat is told too, with her next message to it', toChat.includes('The operator went back to before work done in this conversation'), toChat.slice(-900));
+  t.check('stage 1 kept, stage 2 done again', [file('stage1.txt'), file('stage2.txt'), ((await chatOf(h, chatId)) as { rewindNote?: string }).rewindNote], ['one', '2', undefined]);
+
+  // And to before her first: the folder as it was before the person's message.
+  const first = (await sessionOf(h, sent.threadId)).tasks[0]!;
+  t.check('back to before her first message: neither stage', [(await h.call<{ ok: boolean }>('POST', `/chat/${sent.threadId}/rewind`, { taskId: first.id, send: 1 })).ok, file('stage1.txt'), file('stage2.txt')], [true, null, null]);
+});
+
+/*
  * Found 2026-11-18 (a review of the code against Kerrigan's description): "Continue" under her message, stopped while a
  * chat of hers was at work, started her over with no chats — "same" was refused, the chat she was directing was lost
  * with its conversation, and the count of what she may send began again.

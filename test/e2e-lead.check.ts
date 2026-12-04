@@ -179,6 +179,57 @@ await scenario("a note written before the lead's first message goes with the ass
   t.truthy('the assignment carries it', assignment.includes('Write it in capitals: HELLO.'), assignment.slice(-600));
 });
 
+/*
+ * At work, 2026-12-03: going back could only be to before the operator's message, which is every subtask of it. Now to
+ * before one subtask: the ones before it stay, and the lead and the worker are told what was undone.
+ */
+await scenario('back to before one subtask: the ones before it stay, and the lead and the worker are told', { execution: { mode: 'unattended', isolation: 'none-accepted' } }, async (h) => {
+  const sent = await h.call<Sent>('POST', '/chat', { text: ASSIGNMENT, model: 'Think deeper', lead: true });
+  const understanding = 'Goal: result.txt holding hello, in two subtasks. Result: the fields Title and Result.';
+  h.chat.script(
+    reply.lead.delegate({ title: 'Write part one', readOnly: false }, { understanding }),
+    reply.steps(write('one.txt', 'one')),
+    reply.done(),
+    reply.lead.delegate({ title: 'Write part two', readOnly: false }, { todo: [{ title: 'Write part one', status: 'done' }, { title: 'Write part two', status: 'running' }] }),
+    reply.steps(write('two.txt', 'two'), write('one.txt', 'one, done')),
+    reply.done(),
+    reply.lead.done({ Title: 'two parts', Result: 'one.txt and two.txt are written.' }, ['one.txt', 'two.txt']),
+  );
+  await h.call('POST', `/sessions/${sent.threadId}/start`, { mode: 'unattended' });
+  await h.idle();
+  const file = (p: string): string | null => (existsSync(join(h.repo, p)) ? readFileSync(join(h.repo, p), 'utf8').trim() : null);
+  const job = (await sessionOf(h, sent.threadId)).tasks[0]!;
+  t.check('both subtasks done', [job.status, file('one.txt'), file('two.txt')], ['done', 'one, done', 'two']);
+
+  t.check('a subtask that is not there: refused', (await h.raw('POST', `/chat/${sent.threadId}/rewind`, { taskId: job.id, subtask: 7 })).status, 400);
+  const back = await h.call<{ ok: boolean }>('POST', `/chat/${sent.threadId}/rewind`, { taskId: job.id, subtask: 2 });
+  t.check('back to before subtask 2: subtask 1 as it left it, no two.txt', [back.ok, file('one.txt'), file('two.txt')], [true, 'one', null]);
+  const after = (await sessionOf(h, sent.threadId)).tasks;
+  const subs = after[0]!.lead!.rounds.filter((r) => r.subtask).map((r) => [r.subtask!.n, !!(r.subtask as { undone?: string }).undone]);
+  t.check('the operator\'s message stays, subtask 2 marked undone, subtask 1 not', [after.length, subs], [1, [[1, false], [2, true]]]);
+
+  let toLead = '';
+  let toWorker = '';
+  h.chat.script(
+    (m) => {
+      toLead = m.text;
+      return reply.lead.delegate({ title: 'Write part two again', readOnly: false }, { understanding, todo: [{ title: 'Write part two again', status: 'running' }] });
+    },
+    (m) => {
+      toWorker = m.text;
+      return reply.steps(write('two.txt', '2'));
+    },
+    reply.done(),
+    reply.lead.done({ Title: 'part two again', Result: 'two.txt holds 2.' }, ['two.txt']),
+  );
+  await h.call('POST', '/chat', { text: 'Write part two again, with 2.', threadId: sent.threadId });
+  await h.call('POST', `/sessions/${sent.threadId}/start`, { mode: 'unattended' });
+  await h.idle();
+  t.truthy('the lead is told what was undone, and that subtask 1 stays', toLead.includes('went back to before subtask 2 ("Write part two")') && toLead.includes('What came before it stays'), toLead.slice(-900));
+  t.truthy('the worker is told with its next subtask', toWorker.includes('The operator went back to before work done in this conversation'), toWorker.slice(-900));
+  t.check('subtask 1 kept, part two done again', [file('one.txt'), file('two.txt')], ['one', '2']);
+});
+
 await scenario('a subtask without the list of subtasks is sent back for it, and nothing of it runs', { execution: { mode: 'unattended', isolation: 'none-accepted' } }, async (h) => {
   const sent = await h.call<Sent>('POST', '/chat', { text: ASSIGNMENT, model: 'Think deeper', lead: true });
   let askedAgain = '';

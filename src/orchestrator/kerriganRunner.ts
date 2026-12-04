@@ -763,6 +763,13 @@ export async function runKerriganTask(transport: ChatTransport, session: Session
     await store.updateTask(chat.id, made.id, (t) => {
       t.fromKerrigan = { sessionId: session.id, taskId: task.id, n };
     });
+    // Gone back to before work done in this chat (2026-12-03): the chat is told with this message, as with the operator's.
+    if (chat.rewindNote) {
+      await store.addTaskNote(chat.id, made.id, chat.rewindNote);
+      await store.updateSession(chat.id, (s) => {
+        s.rewindNote = undefined;
+      });
+    }
     if (!k.chats.includes(chat.id)) k.chats.push(chat.id);
     round.send = {
       n,

@@ -673,6 +673,21 @@ export class CopilotTransport {
     // Fails loudly when another Edge holds the profile, instead of letting Playwright
     // report a closed browser with no explanation.
     this.lock = acquireProfileLock(this.opts.profileDir);
+    if (this.lock.recovered) this.emit('profile-lock-recovered', { ...this.lock.recovered });
+    try {
+      await this.launch();
+    } catch (e) {
+      // Not opened: the lock is let go, or the next start finds it taken by a run that never ran (2026-12-03).
+      await this.context?.close().catch(() => undefined);
+      this.context = null;
+      this.page = null;
+      this.lock.release();
+      this.lock = null;
+      throw e;
+    }
+  }
+
+  private async launch(): Promise<void> {
     await mkdir(this.opts.profileDir, { recursive: true });
     await mkdir(this.opts.transportDir, { recursive: true });
 

@@ -1865,7 +1865,8 @@ try {
     t.check('release() removes the file', existsSync(lockOf(stale)), false);
 
     const live = await mkdtemp(join(base, 'lock-live-'));
-    writeFileSync(lockOf(live), JSON.stringify({ pid: process.ppid, startedAt: '2026-09-30T00:00:00.000Z' }), 'utf8');
+    // Taken now, by a process that was running already: a lock written before its process began is a reused id (2026-12-03).
+    writeFileSync(lockOf(live), JSON.stringify({ pid: process.ppid, startedAt: new Date().toISOString() }), 'utf8');
     const b = take(live);
     t.truthy('a lock held by a live process is refused: "already in use by copilot-operator"', /already in use by copilot-operator/.test(b.error), b.error || 'it was taken');
     t.check('and that run\'s lock is left as it was', holder(live), process.ppid);

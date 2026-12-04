@@ -1127,6 +1127,14 @@ export const SYSTEM_GUIDE: readonly GuideScreen[] = [
             doesBg: '↶ до твое съобщение: връща папката точно както беше преди него — клон, файлове, некомитнати промени — и маха него и следващите от разговора; папката, както е била, се пази като резервно копие, а съобщението се връща в полето.',
           },
           {
+            key: 'chat.rewindPart',
+            kind: 'button',
+            en: 'Go back to before this one',
+            bg: 'Върни отпреди това',
+            doesEn: 'Under a message Kerrigan sent, or a subtask with two chats: puts the folder back exactly as it was before that one, while what came before it stays. It and the ones after it are marked "Undone"; your message stays, and Kerrigan or the lead, and the chats that did the work, are told what was undone with the next message that goes to them. The folder as it was is kept in a safety copy.',
+            doesBg: 'Под съобщение, което Кериган е пратила, или подзадача при два чата: връща папката точно както беше преди него, а каквото е било преди това остава. То и следващите се отбелязват „Отменено“; твоето съобщение остава, а Кериган или водещият и чатовете, които са свършили работата, научават какво е отменено със следващото съобщение към тях. Папката, както е била, се пази като резервно копие.',
+          },
+          {
             key: 'chat.send',
             kind: 'button',
             en: 'Send',

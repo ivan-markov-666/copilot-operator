@@ -228,5 +228,40 @@ console.log('\n--- arrays of lines, and Set-Content\'s positional text (live run
   check('refused: joined into a variable used as a path',confinementRefusal(String.raw`$parts=('..','..','..','a.txt');$p=($parts -join '\');Remove-Item $p`, c) !== null, true);
 }
 
+console.log('\n--- a replacement made in the text written into a file is text, not a path (2026-12-03, at work) ---');
+{
+  /*
+   * A step that corrected an import from '../common' to '../../common', and one that added a `../` to a template's
+   * path, were refused as climbing out of the project: the replacement's text was resolved against the working folder.
+   * It is code of the file, relative to the file.
+   */
+  const NL = String.fromCharCode(10);
+  for (const [what, cmd] of [
+    ['-replace, piped to Set-Content', String.raw`(Get-Content .\src\tests\types.ts -Raw) -replace "'\.\./common'", "'../../../common'" | Set-Content .\src\tests\types.ts -NoNewline`],
+    ['.Replace(), piped to Set-Content', String.raw`(Get-Content src\tests\types.ts -Raw).Replace("from '../common'", "from '../../../common'") | Set-Content src\tests\types.ts`],
+    ['several -replace in a row', String.raw`(Get-Content a.ts) -replace '\.\./common', '../../../common' -creplace '\.\./x', '../../../x' | Out-File a.ts -Encoding utf8`],
+    ['per line, in ForEach-Object', String.raw`Get-Content a.ts | ForEach-Object { $_ -replace "'\.\./test-data", "'../../../test-data" } | Set-Content a.ts`],
+    ['in a variable read, changed, written', `$c = Get-Content .\\src\\paths.ts -Raw${NL}$c = $c -replace "MR_TEMPLATE_PATH = '\\.\\./test-data", "MR_TEMPLATE_PATH = '../../../test-data"${NL}Set-Content -Path .\\src\\paths.ts -Value $c -NoNewline`],
+    ['in a variable, .Replace(), written by WriteAllText', String.raw`$c = [IO.File]::ReadAllText('src\paths.ts'); $c = $c.Replace("'../test-data", "'../../../test-data"); [IO.File]::WriteAllText('src\paths.ts', $c)`],
+    ['in WriteAllText\'s text', String.raw`[IO.File]::WriteAllText('src\paths.ts', ([IO.File]::ReadAllText('src\paths.ts') -replace '\.\./common', '../../../common'))`],
+    ['in -Value (…)', String.raw`Set-Content -Path a.ts -Value ((Get-Content a.ts -Raw) -replace '\.\./common', '../../../common')`],
+    ['in Set-Content\'s positional (…)', String.raw`Set-Content a.ts ((Get-Content a.ts -Raw).Replace('../common', '../../../common'))`],
+  ] as const) {
+    check(`runs: ${what}`, confinementRefusal(cmd, c), null);
+  }
+  for (const [what, cmd] of [
+    ['the file read is still a path', String.raw`(Get-Content ..\..\..\secret.txt -Raw) -replace 'a', 'b' | Set-Content a.txt`],
+    ['the file written is still a path', String.raw`(Get-Content a.txt) -replace 'a', 'b' | Set-Content ..\..\..\outside.txt`],
+    ['a replacement that makes the path read', String.raw`Get-Content ('x' -replace 'x', '..\..\..\secret.txt') | Set-Content a.txt`],
+    ['a replacement that makes a path, not written', String.raw`$p = 'x' -replace 'x', '..\..\..\secret.txt'; Get-Content $p`],
+    ['a variable changed and then used as a path', String.raw`$p = 'a'; $p = $p -replace 'a', '..\..\..\secret.txt'; Remove-Item $p`],
+    ['a replacement in a path written to', String.raw`Set-Content -Path ('a' -replace 'a', '..\..\..\x.txt') -Value 'hi'`],
+    ['a replacement nowhere near a file written', String.raw`Copy-Item ('a' -replace 'a', '..\..\..\x.txt') .`],
+    ['WriteAllText\'s path made by a replacement', String.raw`[IO.File]::WriteAllText(('a' -replace 'a', '..\..\..\x.txt'), 'hi')`],
+  ] as const) {
+    check(`refused: ${what}`, confinementRefusal(cmd, c) !== null, true);
+  }
+}
+
 console.log('\nwrong:', wrong, '(expect 0)');
 if (wrong > 0) process.exitCode = 1;

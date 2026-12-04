@@ -414,6 +414,25 @@ export function Cascade({ workspace, composeAsk, showThread, onOpenFile, onChang
       onChange();
     }
   };
+  /** To before one of Kerrigan's messages, or a subtask, inside one of the operator's (2026-12-03): what came before it stays. */
+  const rewindPart = async (task: Task, part: { send: number } | { subtask: number }) => {
+    if (!session || busy) return;
+    const what = 'send' in part ? t('chat.partSend', { n: part.send }) : t('chat.partSubtask', { n: part.subtask });
+    if (!(await confirmDialog(t('chat.rewindPartConfirm', { what })))) return;
+    setBusy(true);
+    setSaid('');
+    try {
+      await api.chatRewindPart(session.id, task.id, part);
+      setSaid(t('chat.rewoundPart'));
+      box.current?.focus();
+    } catch (e) {
+      setSaid((e as Error).message);
+    } finally {
+      setBusy(false);
+      void readSession();
+      onChange();
+    }
+  };
   const rewind = async (task: Task) => {
     if (!session || busy) return;
     if (!(await confirmDialog(t('chat.rewindConfirm', { n: session.tasks.length - session.tasks.indexOf(task) })))) return;
@@ -750,6 +769,7 @@ export function Cascade({ workspace, composeAsk, showThread, onOpenFile, onChang
                 onOpenFile={onOpenFile}
                 onOpenChat={choose}
                 onRewind={running || busy ? undefined : () => void rewind(task)}
+                onRewindSend={running || busy ? undefined : (k) => void rewindPart(task, { send: k })}
               />
             ) : session.lead ? (
               <LeadTurn
@@ -762,6 +782,7 @@ export function Cascade({ workspace, composeAsk, showThread, onOpenFile, onChang
                 onDecided={decided}
                 onOpenFile={onOpenFile}
                 onRewind={running || busy ? undefined : () => void rewind(task)}
+                onRewindSubtask={running || busy ? undefined : (k) => void rewindPart(task, { subtask: k })}
                 // Not hidden while one is on its way (2026-10-26): its buttons stay, off, the one pressed marked; hidden, they came back on between the answer and the next read.
                 onRetrySubtask={running || task.status !== 'aborted' || !parkedOver(task.parked) ? undefined : (k, freshWorker) => retrySubtask(task, k, freshWorker)}
               />
@@ -1424,7 +1445,7 @@ function AskCard({ approval, onDecided }: { approval: Approval; onDecided: Decid
  * reply by reply — how it understood the assignment, its notes, its plan, each subtask with the worker's commands under
  * it, its questions with their answers — and the result, which is the message's summary.
  */
-function LeadTurn({ n, session, task, worker, approvals, onDecided, onOpenFile, onRewind, onRetrySubtask }: { n: number; session: Session; task: Task; worker: Session | null; approvals: Approval[]; onDecided: Decided; onOpenFile: (path: string) => void; onRewind?: () => void; onRetrySubtask?: (n: number, fresh: boolean) => Promise<boolean> }) {
+function LeadTurn({ n, session, task, worker, approvals, onDecided, onOpenFile, onRewind, onRewindSubtask, onRetrySubtask }: { n: number; session: Session; task: Task; worker: Session | null; approvals: Approval[]; onDecided: Decided; onOpenFile: (path: string) => void; onRewind?: () => void; onRewindSubtask?: (n: number) => void; onRetrySubtask?: (n: number, fresh: boolean) => Promise<boolean> }) {
   const { t } = useT();
   const live = task.status === 'running' || task.status === 'waiting-approval';
   const rounds = task.lead?.rounds ?? [];
@@ -1450,7 +1471,7 @@ function LeadTurn({ n, session, task, worker, approvals, onDecided, onOpenFile, 
             </details>
           )}
           {r.subtask && latestOf.get(r.subtask.n) === r.n && (
-            <SubtaskTurn round={r} worker={worker} approvals={approvals.filter((a) => a.taskId === r.subtask?.taskId)} onDecided={onDecided} onOpenFile={onOpenFile} onRetry={onRetrySubtask ? (fresh) => onRetrySubtask(r.subtask!.n, fresh) : undefined} />
+            <SubtaskTurn round={r} worker={worker} approvals={approvals.filter((a) => a.taskId === r.subtask?.taskId)} onDecided={onDecided} onOpenFile={onOpenFile} onRetry={onRetrySubtask ? (fresh) => onRetrySubtask(r.subtask!.n, fresh) : undefined} onRewind={onRewindSubtask ? () => onRewindSubtask(r.subtask!.n) : undefined} />
           )}
           {r.question?.answer !== undefined && (
             <div className="cs-bot cs-lead-qa">
@@ -1549,7 +1570,7 @@ function listed(threads: ChatThread[]): ChatThread[] {
  * it went (the chat itself a click away), each card of the chat she answered and why, or left to the operator, her own
  * questions — and her report, which is the message's summary. The cards waiting now are under it, hers and her chats'.
  */
-function KerriganTurn({ n, session, task, threads, approvals, onDecided, onOpenFile, onOpenChat, onRewind }: { n: number; session: Session; task: Task; threads: ChatThread[]; approvals: Approval[]; onDecided: Decided; onOpenFile: (path: string) => void; onOpenChat: (id: string) => void; onRewind?: () => void }) {
+function KerriganTurn({ n, session, task, threads, approvals, onDecided, onOpenFile, onOpenChat, onRewind, onRewindSend }: { n: number; session: Session; task: Task; threads: ChatThread[]; approvals: Approval[]; onDecided: Decided; onOpenFile: (path: string) => void; onOpenChat: (id: string) => void; onRewind?: () => void; onRewindSend?: (n: number) => void }) {
   const { t } = useT();
   const live = task.status === 'running' || task.status === 'waiting-approval';
   const k = task.kerrigan;
@@ -1579,7 +1600,9 @@ function KerriganTurn({ n, session, task, threads, approvals, onDecided, onOpenF
           )}
           {r.send && (
             <div className="cs-bot cs-kz-send">
-              <p className="cs-who">{t('kz.send', { n: r.send.n, name: nameOf(r.send.sessionId) })}</p>
+              <p className="cs-who">
+                {t('kz.send', { n: r.send.n, name: nameOf(r.send.sessionId) })} {r.send.undone && <span className="badge cs-undone">{t('chat.undone')}</span>}
+              </p>
               <p className="cs-kz-chips">
                 <span className="badge">{r.send.chat === 'same' ? t('kz.sameChat') : t('kz.newChat')}</span>
                 {/*
@@ -1616,6 +1639,12 @@ function KerriganTurn({ n, session, task, threads, approvals, onDecided, onOpenF
                 {r.send.sessionId && (
                   <button type="button" className="quiet small cs-kz-open" onClick={() => onOpenChat(r.send!.sessionId!)} title={t('kz.openChatWhy')}>
                     {t('kz.openChat')}
+                  </button>
+                )}
+                {/* To before this message of hers (2026-12-03): the folder as it was then; her messages before it stay. */}
+                {onRewindSend && !live && r.send.taskId && !r.send.undone && (
+                  <button type="button" className="quiet small cs-rewind-part" onClick={() => onRewindSend(r.send!.n)} title={t('chat.rewindPart')}>
+                    ↶ {t('chat.rewindPart')}
                   </button>
                 )}
               </div>
@@ -1745,7 +1774,7 @@ function LeadSays({ who, text }: { who: string; text: string }) {
  * (2026-10-25), it says which attempt it is on, or was done at, and keeps the attempts before under it; one that did not
  * end after a Stop can be tried again from here.
  */
-function SubtaskTurn({ round, worker, approvals, onDecided, onOpenFile, onRetry }: { round: LeadRound; worker: Session | null; approvals: Approval[]; onDecided: Decided; onOpenFile: (path: string) => void; onRetry?: (fresh: boolean) => Promise<boolean> }) {
+function SubtaskTurn({ round, worker, approvals, onDecided, onOpenFile, onRetry, onRewind }: { round: LeadRound; worker: Session | null; approvals: Approval[]; onDecided: Decided; onOpenFile: (path: string) => void; onRetry?: (fresh: boolean) => Promise<boolean>; onRewind?: () => void }) {
   const { t } = useT();
   const again = useChoice();
   const sub = round.subtask!;
@@ -1770,6 +1799,7 @@ function SubtaskTurn({ round, worker, approvals, onDecided, onOpenFile, onRetry 
         {live && tried && current && <span className="badge running cs-attempt">{t('retry.retrying', { k: current.attempt, m: max })}</span>}
         {!live && tried && task?.status === 'done' && current && <span className="badge done cs-attempt">{t('retry.doneAt', { k: current.attempt })}</span>}
         {failedNow && <span className="badge failed cs-attempt">{t('retry.attempt', { k: current!.attempt, m: max })}</span>}
+        {sub.undone && <span className="badge cs-undone">{t('chat.undone')}</span>}
       </summary>
       <div className="cs-subtask-body">
         {failedNow && (
@@ -1784,6 +1814,14 @@ function SubtaskTurn({ round, worker, approvals, onDecided, onOpenFile, onRetry 
           <Ask key={a.id} approval={a} onDecided={onDecided} />
         ))}
         {task && !live && task.status !== 'queued' && <Ending task={task} />}
+        {/* To before this subtask (2026-12-03): the folder as its first attempt found it; the subtasks before it stay. */}
+        {onRewind && !live && !sub.undone && (worker?.tasks.find((x) => x.id === (sub.attempts?.[0]?.taskId ?? sub.taskId))?.checkpoint) && (
+          <div className="cs-copy-row">
+            <button type="button" className="quiet small cs-rewind-part" onClick={onRewind} title={t('chat.rewindPart')}>
+              ↶ {t('chat.rewindPart')}
+            </button>
+          </div>
+        )}
         {task && (task.vcs?.files?.length ?? 0) > 0 && !live && (
           <div className="cs-files">
             {task.vcs!.files!.slice(0, 8).map((f) => (

@@ -589,8 +589,16 @@ export class OperatorController {
 
   /** Back to before a message: the folder as it was then, that message and the ones after it taken out. */
   @Post('chat/:id/rewind')
-  async chatRewind(@Param('id') id: string, @Body() body: { taskId?: unknown } = {}): Promise<unknown> {
+  async chatRewind(@Param('id') id: string, @Body() body: { taskId?: unknown; send?: unknown; subtask?: unknown } = {}): Promise<unknown> {
     if (typeof body?.taskId !== 'string' || !body.taskId) throw new BadRequestException('taskId is required');
+    // To before one of Kerrigan's messages, or one of the lead's subtasks, inside the operator's message (2026-12-03).
+    if (body.send !== undefined || body.subtask !== undefined) {
+      const n = (v: unknown): number | undefined => (typeof v === 'number' ? v : undefined);
+      const part = body.send !== undefined ? { send: n(body.send) ?? -1 } : { subtask: n(body.subtask) ?? -1 };
+      const r = await this.ops.chatRewindPart(id, body.taskId, part).catch(fail);
+      if (!r.ok) throw new BadRequestException(r.problem);
+      return r;
+    }
     const r = await this.ops.chatRewind(id, body.taskId).catch(fail);
     if (!r.ok) throw new BadRequestException(r.problem);
     return r;

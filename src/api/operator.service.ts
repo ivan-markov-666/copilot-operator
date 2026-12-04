@@ -3257,6 +3257,83 @@ export class OperatorService {
     return { ok: true, message, text: task.prompt, ...(safety ? { safety } : {}) };
   }
 
+  /**
+   * Back to before one of the messages a message of the operator's was carried out in (2026-12-03, at work: "going back
+   * puts the branch as it was at its start"): with Kerrigan directing, one message of the operator's is all of her
+   * messages to her chats — a migration in stages — and two chats is all of the lead's subtasks, so going back to
+   * before it undid every stage. Here the folder goes back to before her message `send`, or the lead's subtask
+   * `subtask`, as that message's own photograph has it; the operator's message stays, its rounds from there marked
+   * undone, and the conversations that did them are told so with the next message that goes to them.
+   */
+  async chatRewindPart(threadId: string, taskId: string, part: { send?: number; subtask?: number }): Promise<{ ok: boolean; problem?: string; message?: string; safety?: string }> {
+    await this.init();
+    const session = await this.store.getSession(threadId);
+    if (!session || session.kind !== 'chat') return { ok: false, problem: 'That conversation is not there any more.' };
+    if (this.running.has(threadId) || this.running.has(this.runKey(threadId)) || session.status !== 'idle') return { ok: false, problem: 'The conversation is working. Stop it first, then go back.' };
+    const task = session.tasks.find((t) => t.id === taskId);
+    if (!task) return { ok: false, problem: 'That message is not in the conversation.' };
+    const n = part.send ?? part.subtask;
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 1) return { ok: false, problem: 'Which of its messages to go back to before was not said.' };
+
+    // Where it was carried out, and every one from it on: her messages, or the lead's subtasks.
+    type Part = { n: number; title: string; sessionId: string; taskId: string };
+    let parts: Part[];
+    if (part.send !== undefined) {
+      parts = (task.kerrigan?.rounds ?? []).flatMap((r) => (r.send?.sessionId && r.send.taskId ? [{ n: r.send.n, title: r.send.title, sessionId: r.send.sessionId, taskId: r.send.taskId }] : []));
+    } else {
+      const worker = session.lead?.workerSessionId ?? '';
+      const first = new Map<number, Part>();
+      for (const r of task.lead?.rounds ?? []) {
+        const s = r.subtask;
+        if (!s || first.has(s.n)) continue;
+        // Its first attempt's photograph: the folder before the subtask, whatever its attempts did after.
+        first.set(s.n, { n: s.n, title: s.title, sessionId: worker, taskId: s.attempts?.[0]?.taskId ?? s.taskId });
+      }
+      parts = [...first.values()];
+    }
+    const target = parts.find((p) => p.n === n);
+    const what = part.send !== undefined ? `Kerrigan's message ${n}` : `subtask ${n}`;
+    if (!target) return { ok: false, problem: `There is no ${what} in that message.` };
+    const cp = (await this.store.getSession(target.sessionId))?.tasks.find((t) => t.id === target.taskId)?.checkpoint;
+    if (!cp) return { ok: false, problem: `The folder before ${what} was not photographed, so there is nothing to go back to.` };
+    const dir = session.projectDir?.trim() || '';
+    const other = await this.runningIn(dir);
+    if (other) return { ok: false, problem: `Session "${other.name}" is running in this folder. Stop it first.` };
+    const done = await restoreCheckpoint(dir, cp);
+    if (!done.ok) return { ok: false, problem: done.problem };
+
+    const at = new Date().toISOString();
+    const undone = parts.filter((p) => p.n >= n);
+    const titles = undone.map((p) => `${p.n}. "${p.title}"`).join(', ');
+    await this.store.updateTask(threadId, taskId, (t) => {
+      for (const r of t.kerrigan?.rounds ?? []) if (part.send !== undefined && r.send && r.send.n >= n) r.send.undone = at;
+      for (const r of t.lead?.rounds ?? []) if (part.subtask !== undefined && r.subtask && r.subtask.n >= n) r.subtask.undone = at;
+    });
+    const whose = part.send !== undefined ? 'your messages to the chats' : 'the subtasks';
+    await this.store.updateSession(threadId, (s) => {
+      s.rewound = [...(s.rewound ?? []), { at, toBefore: taskId, safety: done.safety, tasks: [], part: part.send !== undefined ? { send: n } : { subtask: n } }];
+      s.rewindNote =
+        `The operator went back to before ${what} ("${target.title}") of the message "${task.title}": the folder is again exactly as it was ` +
+        `then (on ${cp.branch || 'commit ' + cp.head.slice(0, 8)}), and what ${whose} from it on did is undone (${titles}). What came before it stays. ` +
+        'Forget what was done for the undone ones; work from the folder as it is now.';
+    });
+    // The conversations that did them still hold it: told with the next message that goes to each.
+    for (const id of new Set(undone.map((p) => p.sessionId))) {
+      await this.store
+        .updateSession(id, (s) => {
+          s.rewindNote =
+            'The operator went back to before work done in this conversation: the folder is again exactly as it was before ' +
+            `${what} ("${target.title}"), and what was done from then on here is undone. Forget it; work from the folder as it is now.`;
+        })
+        .catch(() => undefined);
+    }
+    const message = `went back to before ${what} "${target.title}" of "${task.title}": ${undone.length} undone, the folder as it was is kept as ${done.safety.slice(0, 8)}`;
+    const cfg = await this.settings.load();
+    await appendSessionLog(cfg.resolved.runsDir, threadId, { type: 'chat-rewind', message, data: { taskId, part, undone: undone.map((p) => p.n), safety: done.safety } }).catch(() => undefined);
+    this.bus.publish({ sessionId: threadId, type: 'chat-rewind', level: 'info', message, data: { taskId, part, undone: undone.length, safety: done.safety } });
+    return { ok: true, message, safety: done.safety };
+  }
+
   // --- the repository, read-only, for the workbench (2026-10-14) ------------------------------
 
   // --- Kerrigan: what happened, and her changes to existing work (2026-10-14) ---------------------

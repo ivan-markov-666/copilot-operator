@@ -147,8 +147,12 @@ const HERE_STRING = /@(['"])[ \t]*\r?\n[\s\S]*?\r?\n[ \t]*\1@/g;
 const STRING = String.raw`(?:'(?:[^']|'')*'|"(?:[^"` + '`' + String.raw`]|""|` + '`' + String.raw`[\s\S])*")`;
 /** Text: a quoted string, or an array of them `@('a', "b")` or `('a', "b")`, which may be joined `-join "…"`. */
 const TEXT_VALUE = String.raw`(?:${STRING}|@?\(\s*(?:${STRING}\s*,?\s*)*\)(?:\s*-join\s*${STRING})?)`;
-/** Where what follows is the text written: `-Value`, `-InputObject`, `WriteAllText(path, …`, or Set-Content's second positional argument. */
-const CONTENT_LEAD = String.raw`-(?:Value|InputObject)\s+|::(?:Write|Append)All(?:Text|Lines)\s*\([^,]*,\s*|\b(?:Set|Add)-Content\s+(?:-(?:Path|LiteralPath)\s+)?(?:${STRING}|[^\s;|&()"'$-][^\s;|&()"'$]*)\s+`;
+/**
+ * Where what follows is the text written: `-Value`, `-InputObject`, `WriteAllText(path, …`, or Set-Content's second positional argument.
+ * WriteAllText's path is read up to its own comma, past one in a parenthesis of it (2026-12-03: `WriteAllText(('a' -replace 'a',
+ * '..\..\x'), 'hi')` took the path's second half for the text, and wrote outside the project unread).
+ */
+const CONTENT_LEAD = String.raw`-(?:Value|InputObject)\s+|::(?:Write|Append)All(?:Text|Lines)\s*\((?:[^,()]|\([^()]*\))*,\s*|\b(?:Set|Add)-Content\s+(?:-(?:Path|LiteralPath)\s+)?(?:${STRING}|[^\s;|&()"'$-][^\s;|&()"'$]*)\s+`;
 /** The text after `-Value`/`-InputObject`, the content argument of `WriteAllText`/`AppendAllText`, or Set-Content's positional text. */
 const CONTENT_ARGUMENT = new RegExp(`(${CONTENT_LEAD})${TEXT_VALUE}`, 'gi');
 
@@ -180,11 +184,15 @@ function withoutWrittenText(command: string): string {
   for (const j of line.matchAll(new RegExp(String.raw`\$(\w+)\s*=\s*\(?\s*\$(\w+)\s+-join\s*${STRING}\s*\)?`, 'gi'))) joined.set(j[1]!.toLowerCase(), j[2]!.toLowerCase());
   const contentOnly = (name: string, depth = 0): boolean => {
     if (depth > 3) return false;
-    const uses = [...line.matchAll(new RegExp(`\\$${name}\\b`, 'gi'))].length - 1;
+    // Every read of it, but where it is given a value: one of them, or several (`$c = $c -replace …`, 2026-12-03).
+    const targets = [...line.matchAll(new RegExp(`\\$${name}\\s*=(?!=)`, 'gi'))].length;
+    const uses = [...line.matchAll(new RegExp(`\\$${name}\\b`, 'gi'))].length - Math.max(targets, 1);
     if (uses <= 0) return false;
     const direct = [
       new RegExp(`(?:${CONTENT_LEAD})\\$${name}\\b`, 'gi'),
       new RegExp(`\\$${name}\\s*\\|\\s*(?:Set-Content|Add-Content|Out-File)\\b`, 'gi'),
+      // Read only to give it its next value: what that value becomes is what counts.
+      new RegExp(`\\$${name}\\s*=(?!=)\\s*\\(*\\s*\\$${name}\\b`, 'gi'),
     ].reduce((n, re) => n + [...line.matchAll(re)].length, 0);
     const viaJoin = [...joined].filter(([into, from]) => from === name.toLowerCase() && contentOnly(into, depth + 1)).length;
     return direct + viaJoin === uses;
@@ -193,7 +201,110 @@ function withoutWrittenText(command: string): string {
     const name = m[1]!;
     if (contentOnly(name)) line = line.replace(m[0], () => `$${name} = ''`);
   }
-  return line;
+  return withoutReplacedText(line, contentOnly);
+}
+
+/** `-replace`, `-creplace`, `-ireplace` and `.Replace(`: where a replacement's text follows. */
+const REPLACE_OP = /-[ci]?replace\b|\.Replace\s*\(/gi;
+/** A pipe into what writes its input into a file. */
+const WRITER_PIPE = /\|\s*(?:Set-Content|Add-Content|Out-File|Tee-Object|sc|ac)\b/gi;
+/** Where a parenthesised text to write starts: `-Value (`, `-InputObject (`, and Set-Content's positional `(`. */
+const CONTENT_PAREN = /-(?:Value|InputObject)\s+\(|\b(?:Set|Add)-Content\s+(?:-(?:Path|LiteralPath)\s+)?(?:'x*'|"x*"|[^\s;|&()"'$-][^\s;|&()"'$]*)\s+\(/gi;
+const WRITE_ALL = /::(?:Write|Append)All(?:Text|Lines)\s*\(/gi;
+
+/** The line with every quoted string's content masked, its quotes and length kept: its shape, without its words. */
+function maskStrings(line: string): string {
+  return line.replace(new RegExp(STRING, 'g'), (m) => m[0] + 'x'.repeat(Math.max(0, m.length - 2)) + m[m.length - 1]);
+}
+
+/** Where the parenthesis opened at `open` closes, in a masked line; the line's end when it does not. */
+function closing(m: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < m.length; i += 1) {
+    if (m[i] === '(') depth += 1;
+    else if (m[i] === ')' && (depth -= 1) === 0) return i;
+  }
+  return m.length;
+}
+
+/**
+ * Whether what is at `at` is part of the value of the text that starts at `from`, not an argument inside it: each
+ * parenthesis around it opened as an expression — at the start, after `(`, `=`, `{`, `;`, `|` or as `$(` — and not
+ * after a command or a parameter, as in `Get-Content ('x' -replace 'x', '..\..\x')`, where it makes a path.
+ */
+function inTheValue(m: string, from: number, at: number): boolean {
+  let depth = 0;
+  for (let i = at - 1; i >= from; i -= 1) {
+    if (m[i] === ')') depth += 1;
+    else if (m[i] === '(' && (depth -= 1) < 0) {
+      depth = 0;
+      const before = m.slice(from, i).trimEnd();
+      if (before !== '' && !/[(={;|$]$/.test(before)) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * The text of a replacement made in what is written into a file (2026-12-03, at work: a step that corrected an import,
+ * `(Get-Content f -Raw) -replace "'../common'", "'../../common'" | Set-Content f`, and one that corrected a template's
+ * relative path, were refused as climbing out of the project — the text was resolved against the working folder, as
+ * a path, where it is code of the file, relative to it). Taken out only where the replacement's result is what is
+ * written: piped into Set-Content, Add-Content, Out-File or Tee-Object; the text of `-Value (…)`, Set-Content's
+ * positional `(…)` or WriteAllText's; or a variable used only as written text. A replacement that makes a path read
+ * or written, and a file read (`Get-Content ..\..\x`), are still read.
+ */
+function withoutReplacedText(line: string, contentOnly: (name: string) => boolean): string {
+  const m = maskStrings(line);
+  const regions: Array<[number, number]> = [];
+  let start = 0;
+  for (const part of m.split(/[;\n]/)) {
+    const end = start + part.length;
+    const pipes = [...part.matchAll(WRITER_PIPE)];
+    if (pipes.length > 0) regions.push([start, start + pipes[pipes.length - 1]!.index!]);
+    const assigned = /^\s*\$(\w+)\s*=(?!=)/.exec(part);
+    if (assigned && contentOnly(assigned[1]!)) regions.push([start + assigned[0].length, end]);
+    start = end + 1;
+  }
+  for (const c of m.matchAll(CONTENT_PAREN)) {
+    const open = c.index! + c[0].length - 1;
+    regions.push([open + 1, closing(m, open)]);
+  }
+  for (const c of m.matchAll(WRITE_ALL)) {
+    const open = c.index! + c[0].length - 1;
+    const close = closing(m, open);
+    // The text is the call's second argument: after its first comma at its own level.
+    let depth = 0;
+    for (let i = open + 1; i < close; i += 1) {
+      if (m[i] === '(') depth += 1;
+      else if (m[i] === ')') depth -= 1;
+      else if (m[i] === ',' && depth === 0) {
+        regions.push([i + 1, close]);
+        break;
+      }
+    }
+  }
+  if (regions.length === 0) return line;
+
+  const operands = new RegExp(String.raw`\s*(${STRING})(?:\s*,\s*(${STRING}))?`, 'y');
+  const blank: Array<[number, number]> = [];
+  for (const op of m.matchAll(REPLACE_OP)) {
+    const at = op.index!;
+    if (!regions.some(([from, to]) => at >= from && at < to && inTheValue(m, from, at))) continue;
+    operands.lastIndex = at + op[0].length;
+    const found = operands.exec(line);
+    if (!found) continue;
+    let pos = at + op[0].length;
+    for (const text of [found[1], found[2]]) {
+      if (text === undefined) continue;
+      const s = line.indexOf(text, pos);
+      blank.push([s, s + text.length]);
+      pos = s + text.length;
+    }
+  }
+  let out = line;
+  for (const [s, e] of blank.sort((a, b) => b[0] - a[0])) out = `${out.slice(0, s)}''${out.slice(e)}`;
+  return out;
 }
 
 /** Every whitespace- or separator-delimited token, quoted content split the same way. */
