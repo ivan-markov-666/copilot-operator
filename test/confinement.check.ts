@@ -313,5 +313,49 @@ console.log('\n--- an import searched for, compared or printed is text, not a pa
   }
 }
 
+console.log('\n--- a line of code put together and inserted into a file is text, not a path (2026-12-04, at work, 0.1.107) ---');
+{
+  /*
+   * A step adding `readonly inputSchemaV2Routes?: Readonly<Record<string, import('../infrastructure/input-schema-v2-validator')
+   * .InputSchemaV2Family>>` to types.ts was refused: `../infrastructure/input-schema-v2-validator` climbs out of the project
+   * to C:\Projects\infrastructure\…. The line was put in a variable and inserted into the text written — through
+   * .Replace(, .Insert(, + or -replace — not given to -Value itself, so it was not taken for text.
+   */
+  const NL = String.fromCharCode(10);
+  const P = String.raw`rules-engine\src\tests\api\e2e\fixtures\data-driven\types.ts`;
+  const LINE = `  readonly inputSchemaV2Routes?: Readonly<Record<string, import('../infrastructure/input-schema-v2-validator').InputSchemaV2Family>>;`;
+  const DQ = `"${LINE}"`;
+  for (const [what, cmd] of [
+    ['a variable inserted by .Replace(, written by -Value', [`$path = '${P}'`, `$content = Get-Content $path -Raw`, `$anchor = 'export interface DataDrivenSuite {'`, `$insert = ${DQ}`, `$content = $content.Replace($anchor, "$anchor\`n$insert")`, `Set-Content -Path $path -Value $content -NoNewline`].join(NL)],
+    ['a variable inserted by .Insert( at an index', [`$content = [IO.File]::ReadAllText('${P}')`, `$i = $content.IndexOf('}')`, `$insert = ${DQ}`, `$content = $content.Insert($i, $insert + "\`n")`, `[IO.File]::WriteAllText('${P}', $content)`].join(NL)],
+    ['the line itself in .Insert(', [`$c = Get-Content '${P}' -Raw`, `$c = $c.Insert($c.IndexOf('}'), ${DQ})`, `Set-Content '${P}' $c`].join(NL)],
+    ['added with +=', [`$c = Get-Content '${P}' -Raw`, `$c += ${DQ}`, `Set-Content -Path '${P}' -Value $c`].join(NL)],
+    ['a list of lines with the line between', [`$lines = Get-Content '${P}'`, `$new = $lines[0..9] + ${DQ} + $lines[10..($lines.Length - 1)]`, `Set-Content -Path '${P}' -Value $new`].join(NL)],
+    ['-replace with the replacement in a variable', [`$c = Get-Content '${P}' -Raw`, `$replacement = '$1' + "\`n" + ${DQ}`, `$c = $c -replace '(export interface DataDrivenSuite \\{)', $replacement`, `Set-Content '${P}' -Value $c -NoNewline`].join(NL)],
+    ['joined with [string]::Join', [`$parts = @('// routes', ${DQ})`, `$text = [string]::Join("\`n", $parts)`, `Add-Content -Path '${P}' -Value $text`].join(NL)],
+  ] as const) {
+    check(`runs: ${what}`, confinementRefusal(cmd, c), null);
+  }
+  for (const [what, cmd] of [
+    ['a variable that is a path read', [`$p = '..\\..\\..\\secret.txt'`, `$c = Get-Content $p -Raw`, `Set-Content a.txt -Value $c`].join(NL)],
+    ['a file read into what is written', [`$c = Get-Content '..\\..\\..\\secret.txt' -Raw`, `Set-Content a.txt -Value $c`].join(NL)],
+    ['a file read inside the text', [`$c = Get-Content a.txt -Raw`, `$c = $c.Insert(0, (Get-Content '..\\..\\..\\secret.txt'))`, `Set-Content a.txt -Value $c`].join(NL)],
+    ['a path variable read inside the text', [`$n = '..\\..\\..\\secret.txt'`, `$c = 'x' + (Get-Content $n)`, `Set-Content a.txt -Value $c`].join(NL)],
+    ['a file read by .NET inside the text', `[IO.File]::WriteAllText('a.txt', [IO.File]::ReadAllText('..\\..\\..\\secret.txt'))`],
+    ['text put together into a path', [`$x = 'a'`, `$p = $x + '..\\..\\..\\y'`, `Remove-Item $p`].join(NL)],
+    ['a variable used as text and as a path', [`$t = '..\\..\\..\\x.txt'`, `$c = 'a' + $t`, `Set-Content a.txt -Value $c`, `Remove-Item $t`].join(NL)],
+    ['a path splatted into a command', [`$p = '..\\..\\..\\x.txt'`, `$a = @{ Path = $p }`, `Remove-Item @a`].join(NL)],
+    ['a path in a script block run', [`$p = '..\\..\\..\\x.txt'`, `$sb = { Remove-Item $p }`, `& $sb`].join(NL)],
+    ['a path in double quotes given to a command', [`$p = '..\\..\\..\\x.txt'`, `Remove-Item "$p"`].join(NL)],
+    ['a path in ${…}', [`$p = '..\\..\\..\\x.txt'`, `Remove-Item \${p}`].join(NL)],
+    ['a path read by .NET', [`$p = '..\\..\\..\\secret.txt'`, `$c = [IO.File]::ReadAllText($p)`, `Set-Content a.txt -Value $c`].join(NL)],
+    ['a variable reached by its name', [`$p = '..\\..\\..\\x.txt'`, `Remove-Item (Get-Variable p -ValueOnly)`].join(NL)],
+    ['text given to a shell as a command', [`$c = 'Remove-Item ..\\..\\..\\x.txt'`, `pwsh -Command $c`].join(NL)],
+    ['text formatted into a path', [`$p = '{0}\\x.txt' -f '..\\..\\..'`, `Remove-Item $p`].join(NL)],
+  ] as const) {
+    check(`refused: ${what}`, confinementRefusal(cmd, c) !== null, true);
+  }
+}
+
 console.log('\nwrong:', wrong, '(expect 0)');
 if (wrong > 0) process.exitCode = 1;

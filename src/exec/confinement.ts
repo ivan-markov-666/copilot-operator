@@ -204,8 +204,6 @@ function withoutWrittenText(command: string): string {
   return withoutPatternText(withoutReplacedText(line, contentOnly));
 }
 
-/** `-replace`, `-creplace`, `-ireplace` and `.Replace(`: where a replacement's text follows. */
-const REPLACE_OP = /-[ci]?replace\b|\.Replace\s*\(/gi;
 /** A pipe into what writes its input into a file. */
 const WRITER_PIPE = /\|\s*(?:Set-Content|Add-Content|Out-File|Tee-Object|sc|ac)\b/gi;
 /** Where a parenthesised text to write starts: `-Value (`, `-InputObject (`, and Set-Content's positional `(`. */
@@ -229,8 +227,10 @@ function closing(m: string, open: number): number {
 
 /**
  * Whether what is at `at` is part of the value of the text that starts at `from`, not an argument inside it: each
- * parenthesis around it opened as an expression — at the start, after `(`, `=`, `{`, `;`, `|` or as `$(` — and not
- * after a command or a parameter, as in `Get-Content ('x' -replace 'x', '..\..\x')`, where it makes a path.
+ * parenthesis around it opened as an expression — at the start, after `(`, `=`, `{`, `;`, `|`, `+`, `@(` or as `$(` —
+ * or as the call of a method that makes text of text (`.Replace(`, `.Insert(`, `[string]::Join(` …), and not after a
+ * command or a parameter, as in `Get-Content ('x' -replace 'x', '..\..\x')`, or a method of a file (`::ReadAllText(`),
+ * where it makes a path.
  */
 function inTheValue(m: string, from: number, at: number): boolean {
   let depth = 0;
@@ -239,71 +239,112 @@ function inTheValue(m: string, from: number, at: number): boolean {
     else if (m[i] === '(' && (depth -= 1) < 0) {
       depth = 0;
       const before = m.slice(from, i).trimEnd();
-      if (before !== '' && !/[(={;|$]$/.test(before)) return false;
+      if (before !== '' && !/[(={;|$@+]$/.test(before) && !TEXT_CALL.test(before)) return false;
     }
   }
   return true;
 }
+/** a call that makes text of text: what is given to it ends up in the text */
+const TEXT_CALL = /(?:\.(?:Replace|Insert|Remove|Substring|Trim|TrimStart|TrimEnd|PadLeft|PadRight|ToUpper|ToLower|ToUpperInvariant|ToLowerInvariant|Split)|\[string\]::(?:Join|Format|Concat)|\s-[ci]?(?:replace|join|split)|\s-f)$/i;
+/** what may come right before a part of a text's value: the start, an opening, an assignment, `+`, or an operator on text */
+const VALUE_BEFORE = /(?:^|[(,+={;|@\n]|\s-[ci]?(?:replace|join|split)|\s-f)$/i;
 
 /**
- * The text of a replacement made in what is written into a file (2026-12-03, at work: a step that corrected an import,
- * `(Get-Content f -Raw) -replace "'../common'", "'../../common'" | Set-Content f`, and one that corrected a template's
- * relative path, were refused as climbing out of the project — the text was resolved against the working folder, as
- * a path, where it is code of the file, relative to it). Taken out only where the replacement's result is what is
- * written: piped into Set-Content, Add-Content, Out-File or Tee-Object; the text of `-Value (…)`, Set-Content's
- * positional `(…)` or WriteAllText's; or a variable used only as written text. A replacement that makes a path read
- * or written, and a file read (`Get-Content ..\..\x`), are still read.
+ * The text that is written into a file, taken out of the line (2026-12-03 and 2026-12-04, at work). A step that corrected
+ * an import, `(Get-Content f -Raw) -replace "'../common'", "'../../common'" | Set-Content f`, and one that added
+ * `import('../infrastructure/input-schema-v2-validator')` to types.ts — the line put in a variable and inserted with
+ * `.Replace(`, `.Insert(`, `+` or `-replace` into the text written — were refused as climbing out of the project: the
+ * text was resolved against the working folder, as a path, where it is code of the file, relative to it.
+ *
+ * Where the text written is: piped into Set-Content, Add-Content, Out-File or Tee-Object; `-Value (…)`, Set-Content's
+ * positional `(…)` or WriteAllText's text; and what is given to a variable that is only ever used as such text — found
+ * again and again, so `$insert` used in `$content`'s value counts once `$content` does. In it, a quoted text that is a
+ * part of the value — after the start, `(`, `,`, `=`, `+` or an operator on text, inside parentheses that are values or
+ * text calls — is text. A text given to a command (`Get-Content '..\x'`), to a parameter, or to a method of a file is
+ * still read as a path, and so is a variable used anywhere as one, and every path a command opens.
  */
 function withoutReplacedText(line: string, contentOnly: (name: string) => boolean): string {
   const m = maskStrings(line);
-  const regions: Array<[number, number]> = [];
-  let start = 0;
-  for (const part of m.split(/[;\n]/)) {
-    const end = start + part.length;
-    const pipes = [...part.matchAll(WRITER_PIPE)];
-    if (pipes.length > 0) regions.push([start, start + pipes[pipes.length - 1]!.index!]);
-    const assigned = /^\s*\$(\w+)\s*=(?!=)/.exec(part);
-    if (assigned && contentOnly(assigned[1]!)) regions.push([start + assigned[0].length, end]);
-    start = end + 1;
-  }
-  for (const c of m.matchAll(CONTENT_PAREN)) {
-    const open = c.index! + c[0].length - 1;
-    regions.push([open + 1, closing(m, open)]);
-  }
-  for (const c of m.matchAll(WRITE_ALL)) {
-    const open = c.index! + c[0].length - 1;
-    const close = closing(m, open);
-    // The text is the call's second argument: after its first comma at its own level.
-    let depth = 0;
-    for (let i = open + 1; i < close; i += 1) {
-      if (m[i] === '(') depth += 1;
-      else if (m[i] === ')') depth -= 1;
-      else if (m[i] === ',' && depth === 0) {
-        regions.push([i + 1, close]);
-        break;
+  const strings = [...line.matchAll(new RegExp(STRING, 'g'))].map((s) => [s.index!, s.index! + s[0].length] as const);
+  const text = new Set<string>();
+  const isText = (name: string) => text.has(name.toLowerCase()) || contentOnly(name);
+  const regionsNow = (): Array<[number, number]> => {
+    const regions: Array<[number, number]> = [];
+    let start = 0;
+    for (const part of m.split(/[;\n]/)) {
+      const end = start + part.length;
+      const pipes = [...part.matchAll(WRITER_PIPE)];
+      if (pipes.length > 0) regions.push([start, start + pipes[pipes.length - 1]!.index!]);
+      const assigned = /^\s*\$(\w+)\s*\+?=(?!=)/.exec(part);
+      if (assigned && isText(assigned[1]!)) regions.push([start + assigned[0].length, end]);
+      start = end + 1;
+    }
+    for (const c of m.matchAll(CONTENT_PAREN)) {
+      const open = c.index! + c[0].length - 1;
+      regions.push([open + 1, closing(m, open)]);
+    }
+    for (const c of m.matchAll(WRITE_ALL)) {
+      const open = c.index! + c[0].length - 1;
+      const close = closing(m, open);
+      // The text is the call's second argument: after its first comma at its own level.
+      let depth = 0;
+      for (let i = open + 1; i < close; i += 1) {
+        if (m[i] === '(') depth += 1;
+        else if (m[i] === ')') depth -= 1;
+        else if (m[i] === ',' && depth === 0) {
+          regions.push([i + 1, close]);
+          break;
+        }
       }
     }
-  }
-  if (regions.length === 0) return line;
+    return regions;
+  };
+  const partOfText = (regions: Array<[number, number]>, at: number) =>
+    regions.some(([from, to]) => at >= from && at < to && VALUE_BEFORE.test(m.slice(from, at).trimEnd()) && inTheValue(m, from, at));
+  const directLead = new RegExp(`(?:${CONTENT_LEAD})$`, 'i');
 
-  const operands = new RegExp(String.raw`\s*(${STRING})(?:\s*,\s*(${STRING}))?`, 'y');
-  const blank: Array<[number, number]> = [];
-  for (const op of m.matchAll(REPLACE_OP)) {
-    const at = op.index!;
-    if (!regions.some(([from, to]) => at >= from && at < to && inTheValue(m, from, at))) continue;
-    operands.lastIndex = at + op[0].length;
-    const found = operands.exec(line);
-    if (!found) continue;
-    let pos = at + op[0].length;
-    for (const text of [found[1], found[2]]) {
-      if (text === undefined) continue;
-      const s = line.indexOf(text, pos);
-      blank.push([s, s + text.length]);
-      pos = s + text.length;
+  /*
+   * The variables used only as text written. Every variable given a value starts as one, and one used anywhere else —
+   * as a path, given to a command — stops being one, until none changes: so `$c = $c.Insert(…)`, read in its own next
+   * value, and `$insert`, used in `$c`'s, are text when `$c` is written, and `$p` given to Get-Content never is.
+   */
+  const names = [...new Set([...m.matchAll(/\$(\w+)\s*\+?=(?!=)/g)].map((a) => a[1]!.toLowerCase()))];
+  // A variable reached by its name (Get-Variable, variable:) cannot be followed: then none is taken for text.
+  if (!/\b(?:Get|Set|New)-Variable\b|\bvariable:/i.test(line)) names.forEach((n) => text.add(n));
+  for (let round = 0; round < 12; round += 1) {
+    const regions = regionsNow();
+    let shrank = false;
+    for (const name of [...text]) {
+      // `$name`, `${name}`, `$script:name`, and `@name` — splatted into a command, as its parameters
+      const uses = [...line.matchAll(new RegExp(String.raw`[$@]\{?(?:script:|global:|local:|using:|private:)?${name}\b\}?(?!\s*\+?=(?!=))`, 'gi'))].map((u) => u.index!);
+      const ok = uses.every((at) => {
+        // inside a double-quoted text: as text when that whole text is
+        const inside = strings.find(([s, e]) => at > s && at < e);
+        const where = inside ? inside[0] : at;
+        if (partOfText(regions, where)) return true;
+        if (inside) return false;
+        const after = m.slice(at);
+        return (
+          directLead.test(m.slice(0, at)) ||
+          new RegExp(String.raw`^\$${name}\s*\|\s*(?:Set-Content|Add-Content|Out-File)\b`, 'i').test(after) ||
+          // only asked about: where something is in it, how long it is, whether it holds something — a number or a yes
+          new RegExp(String.raw`^\$${name}\s*(?:\.(?:IndexOf|LastIndexOf|IndexOfAny|Contains|StartsWith|EndsWith|Equals)\s*\(|\.(?:Length|Count)\b|\s-[ci]?(?:not)?(?:match|like|contains|eq|ne)\b)`, 'i').test(after)
+        );
+      });
+      if (!ok) {
+        text.delete(name);
+        shrank = true;
+      }
     }
+    if (!shrank) break;
   }
+
+  const regions = regionsNow();
+  if (regions.length === 0) return line;
   let out = line;
-  for (const [s, e] of blank.sort((a, b) => b[0] - a[0])) out = `${out.slice(0, s)}''${out.slice(e)}`;
+  for (const [s, e] of [...strings].reverse()) {
+    if (partOfText(regions, s) && !expands(line.slice(s, e))) out = `${out.slice(0, s)}''${out.slice(e)}`;
+  }
   return out;
 }
 
