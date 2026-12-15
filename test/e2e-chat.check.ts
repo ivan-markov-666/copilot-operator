@@ -20,7 +20,7 @@
  *
  *   npm run check:e2e-chat
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync, spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { startHarness, waitFor, Tally, type Harness, type TaskView } from './support/harness.js';
@@ -889,6 +889,40 @@ console.log('\n--- a run stopped while it waited for the sign-in leaves no sign-
     t.truthy('the stale sign-in scenario ran without throwing', false, (e as Error).stack ?? String(e));
   } finally {
     await hs?.stop();
+  }
+}
+
+/*
+ * Going back needs a photograph of the folder, and there is none outside git (2026-12-15, found while checking what
+ * Kerrigan says of it): the message was taken out, the files it wrote stayed, and both the page and Copilot were told
+ * the folder was as before it.
+ */
+console.log('\n--- going back on a message in a folder outside git: refused and said, nothing taken out ---');
+{
+  let hg: Harness | undefined;
+  try {
+    hg = await startHarness({ settings: { execution: { mode: 'unattended', isolation: 'none-accepted' } } });
+    const h = hg;
+    rmSync(join(h.repo, '.git'), { recursive: true, force: true });
+    const read = async (id: string): Promise<{ tasks: Array<{ id: string; status: string; title: string }>; rewindNote?: string }> => await h.call('GET', `/sessions/${id}`);
+    h.chat.script(reply.steps("Set-Content -Path made.txt -Value 'made' -Encoding utf8"), reply.done('made.txt holds the word made, written with Set-Content as the message asked.'));
+    const sent = await h.call<Sent>('POST', '/chat', { text: 'Write made.txt holding the word made.', model: 'Think deeper' });
+    await h.call('POST', `/sessions/${sent.threadId}/start`, { mode: 'unattended' });
+    await h.idle();
+    const ran = (await read(sent.threadId)).tasks[0]!;
+    t.check('it ran, and wrote its file', [ran.status, existsSync(join(h.repo, 'made.txt'))], ['done', true]);
+    const back = await h.raw('POST', `/chat/${sent.threadId}/rewind`, { taskId: ran.id });
+    t.truthy('going back is refused, and why is said', back.status === 400 && /git repository with at least one commit/.test(JSON.stringify(back)), back);
+    const after = await read(sent.threadId);
+    t.check('the message stays, and Copilot is told of nothing undone', [after.tasks.length, after.rewindNote ?? null], [1, null]);
+    // One written after it and never run changed nothing: it can be taken out as before.
+    await h.call('POST', '/chat', { text: 'And another, never run.', threadId: sent.threadId });
+    const waiting = (await read(sent.threadId)).tasks[1]!;
+    t.check('one that never ran is taken out', [(await h.raw('POST', `/chat/${sent.threadId}/rewind`, { taskId: waiting.id })).status < 300, (await read(sent.threadId)).tasks.length], [true, 1]);
+  } catch (e) {
+    t.truthy('the going-back outside git scenario ran without throwing', false, (e as Error).stack ?? String(e));
+  } finally {
+    await hg?.stop();
   }
 }
 

@@ -438,7 +438,7 @@ export const SYSTEM_GUIDE: readonly GuideScreen[] = [
             doesEn:
               'On a plan waiting for approval (plan first), and on the card of a queue task set aside at its plan: sent to the chat with the answer — optional when approving (a condition for the work, which wins where it and the plan disagree), required when asking for another plan (what to change). The line under its name says so.',
             doesBg:
-              'На план, който чака одобрение („Първо план“), и на картата на задача от опашката, оставена настрана при плана си: изпраща се на чата с отговора — по желание при одобрение (условие за работата, което важи там, където то и планът се разминават), задължителна при искане на друг план (какво да се промени). Редът под името ѝ казва това.',
+              'На план, който чака одобрение („Режим на план“), и на картата на задача от опашката, оставена настрана при плана си: изпраща се на чата с отговора — по желание при одобрение (условие за работата, което важи там, където то и планът се разминават), задължителна при искане на друг план (какво да се промени). Редът под името ѝ казва това.',
           },
           {
             key: 'pm.approve',
@@ -916,7 +916,7 @@ export const SYSTEM_GUIDE: readonly GuideScreen[] = [
             doesEn:
               'On every card — a command to allow, the model to choose, a plan, a question — and, without "Asked by", on the line "Working…" and along the bottom: who it is, in its own colour. Plan mode (the chat writing its plan; nothing changes yet), Lead (of two chats), Worker (the chat that does the work), Reviewer (the independent check), Kerrigan (when she directs the chats).',
             doesBg:
-              'На всяка карта — команда за разрешаване, модел за избиране, план, въпрос — и, без „Пита:“, на реда „Работи…“ и долу: кой е, в свой цвят. Режим план (чатът пише плана си; още нищо не се променя), Ръководител (при два чата), Изпълнител (чатът, който върши работата), Рецензент (независимата проверка), Кериган (когато тя ръководи чатовете).',
+              'На всяка карта — команда за разрешаване, модел за избиране, план, въпрос — и, без „Иска:“, на реда „Работи…“ и долу: кой е, в свой цвят. Режим план (чатът пише плана си; още нищо не се променя), Ръководител (при два чата), Изпълнител (чатът, който върши работата), Рецензент (независимата проверка), Кериган (когато тя ръководи чатовете).',
           },
           {
             key: 'chat.thread',
@@ -939,8 +939,8 @@ export const SYSTEM_GUIDE: readonly GuideScreen[] = [
             kind: 'button',
             en: 'New chat',
             bg: 'Нов чат',
-            doesEn: 'Beside the list: the next message starts a new conversation, in a new Copilot conversation with nothing of this one in it; this one stays in the list.',
-            doesBg: 'До списъка: следващото съобщение започва нов разговор, в нов разговор в Copilot без нищо от този; този остава в списъка. Неактивен, докато върви задача — докато не бъде спряна („Спри“) или прозорецът ѝ затворен, — и в нов чат, който още не е започнал; казва защо, когато го посочите.',
+            doesEn: 'Beside the list: the next message starts a new conversation, in a new Copilot conversation with nothing of this one in it; this one stays in the list. Off while a task runs — until it ends or is stopped ("Stop") — and in a new chat not begun yet; it says why when pointed at.',
+            doesBg: 'До списъка: следващото съобщение започва нов разговор, в нов разговор в Copilot без нищо от този; този остава в списъка. Неактивен, докато върви задача — докато не свърши или не бъде спряна („Спри“), — и в нов чат, който още не е започнал; казва защо, когато го посочите.',
           },
           {
             key: 'chat.rename',
@@ -1123,8 +1123,8 @@ export const SYSTEM_GUIDE: readonly GuideScreen[] = [
             kind: 'button',
             en: 'Go back to before this message',
             bg: 'Върни отпреди това съобщение',
-            doesEn: 'The ↶ beside a message of yours: puts the folder back exactly as it was before that message — branch, files, uncommitted changes — and takes it and the messages after it out of the conversation; the folder as it was is kept in a safety copy, and the message goes back in the box.',
-            doesBg: '↶ до твое съобщение: връща папката точно както беше преди него — клон, файлове, некомитнати промени — и маха него и следващите от разговора; папката, както е била, се пази като резервно копие, а съобщението се връща в полето.',
+            doesEn: 'The ↶ beside a message of yours: puts the folder back exactly as it was before that message — branch, files, uncommitted changes — and takes it and the messages after it out of the conversation; the folder as it was is kept in a safety copy, and the message goes back in the box. Needs a git repository with a commit; without one it is refused. Files git ignores are not put back.',
+            doesBg: '↶ до твое съобщение: връща папката точно както беше преди него — клон, файлове, некомитнати промени — и маха него и следващите от разговора; папката, както е била, се пази като резервно копие, а съобщението се връща в полето. Трябва git хранилище с комит; без него се отказва. Файловете, които git игнорира, не се връщат.',
           },
           {
             key: 'chat.rewindPart',
@@ -1172,7 +1172,7 @@ export const SYSTEM_GUIDE: readonly GuideScreen[] = [
             en: 'Continue',
             bg: 'Продължи',
             doesEn: 'Under the last message of a conversation when it stopped before it was done — its window closed more times than Settings reopen it, Stop, the bot stopped or restarted, a limit: carries it on in the same conversation from where it got to; Copilot is told how it stopped and which of its last commands ran, with what they printed.',
-            doesBg: 'Под последното съобщение на разговор, когато е спряло, преди да е готово — прозорецът му е затварян повече пъти, отколкото Настройките го отварят отново, „Стоп“, ботът е спрял или рестартиран, лимит: продължава го в същия разговор оттам, докъдето е стигнало; на Copilot се казва как е спряло и кои от последните му команди са минали, с изписаното от тях.',
+            doesBg: 'Под последното съобщение на разговор, когато е спряло, преди да е готово — прозорецът му е затварян повече пъти, отколкото Настройките го отварят отново, „Спри“, ботът е спрял или рестартиран, лимит: продължава го в същия разговор оттам, докъдето е стигнало; на Copilot се казва как е спряло и кои от последните му команди са минали, с изписаното от тях.',
           },
           {
             key: 'chat.stop',
@@ -1372,7 +1372,7 @@ export const SYSTEM_GUIDE: readonly GuideScreen[] = [
             en: 'The lead\'s model',
             bg: 'Моделът на ръководителя',
             doesEn: 'With no model for the worker in Settings: the worker works on the lead\'s model. With one there, this entry reads "As in Settings (…)".',
-            doesBg: 'Когато в Настройки няма модел за изпълнителя: изпълнителят работи на модела на ръководителя. Когато има, този избор гласи „Както в Настройки (…)“.',
+            doesBg: 'Когато в Настройки няма модел за изпълнителя: изпълнителят работи на модела на ръководителя. Когато има, този избор гласи „Както е в Настройки (…)“.',
           },
           {
             key: 'chat.workModel',
@@ -2379,7 +2379,7 @@ export const SYSTEM_GUIDE: readonly GuideScreen[] = [
             en: 'While a message is at work, a change here takes effect at once where it can: the rules a step is judged by, the limits, the pauses and the reports. The models, plan mode, the project, the skills and the like apply from the next message; the chat window\'s own settings from the next time it opens.',
             bg: 'Докато работи съобщение, промяна тук влиза в сила веднага, където може: правилата, по които се преценява всяка стъпка, ограниченията, паузите и отчетите. Моделите, режимът с план, проектът, уменията и други такива важат от следващото съобщение, а настройките на самия прозорец на чата — от следващото му отваряне.',
             doesEn: 'A setting saved while a message is at work: the rules a step is judged by (programs, scripts, downloads, deny patterns…), every limit, the pauses and reports, the locators, the steps to the chat and the window\'s waits take effect at once, in the open Copilot window too; the models, plan mode, the folder, the project and the skills from the next message; the window\'s address and browser when it opens again.',
-            doesBg: 'Настройка, записана докато работи съобщение: правилата за стъпките (програми, скриптове, изтегляния, забранени шаблони…), всички ограничения, паузите и отчетите, локаторите, стъпките до чата и изчакванията на прозореца важат веднага, и в отворения прозорец на Copilot; моделите, „Първо план“, папката, проектът и skill-овете — от следващото съобщение; адресът и браузърът на прозореца — когато се отвори отново.',
+            doesBg: 'Настройка, записана докато работи съобщение: правилата за стъпките (програми, скриптове, изтегляния, забранени шаблони…), всички ограничения, паузите и отчетите, локаторите, стъпките до чата и изчакванията на прозореца важат веднага, и в отворения прозорец на Copilot; моделите, „Режим на план“, папката, проектът и skill-овете — от следващото съобщение; адресът и браузърът на прозореца — когато се отвори отново.',
           },
           {
             key: 'live.close',
@@ -2786,8 +2786,8 @@ export const SYSTEM_GUIDE: readonly GuideScreen[] = [
             kind: 'field',
             en: 'Your message in the conversation',
             bg: 'Вашето съобщение в разговора',
-            doesEn: 'How the bot finds the messages it sent in the conversation, to know one arrived; empty is the default, [id^="user-message-"].',
-            doesBg: 'Как ботът намира изпратените от него съобщения в разговора, за да разбере, че са пристигнали; празно е стойността по подразбиране, [id^="user-message-"].',
+            doesEn: 'How the bot finds the messages it sent in the conversation, to know one arrived; empty is the default, [id^="user-message-"]:not([id$="-title"]).',
+            doesBg: 'Как ботът намира изпратените от него съобщения в разговора, за да разбере, че са пристигнали; празно е стойността по подразбиране, [id^="user-message-"]:not([id$="-title"]).',
           },
           {
             key: 'chatloc.uploadInput',
@@ -3104,8 +3104,8 @@ export const SYSTEM_GUIDE: readonly GuideScreen[] = [
             kind: 'field',
             en: 'The model button',
             bg: 'Бутонът за модел',
-            doesEn: 'How the bot finds the button that opens the model menu; empty is the default, button#gptModeSwitcher.',
-            doesBg: 'Как ботът намира бутона, който отваря менюто за модели; празно е стойността по подразбиране, button#gptModeSwitcher.',
+            doesEn: 'How the bot finds the button that opens the model menu; empty is the default, button#gptModeSwitcher, button[aria-label$="Model Selector"].',
+            doesBg: 'Как ботът намира бутона, който отваря менюто за модели; празно е стойността по подразбиране, button#gptModeSwitcher, button[aria-label$="Model Selector"].',
           },
           {
             key: 'loc.rows',
@@ -3176,7 +3176,7 @@ export const SYSTEM_GUIDE: readonly GuideScreen[] = [
             en: 'Open the closed Copilot window again',
             bg: 'Отваряй отново затворения прозорец на Copilot',
             doesEn: 'How many times, for one message, the Edge window with the Copilot chat — closed while the message is at work, its X pressed by accident or Edge ending — is opened again on the same conversation and the work carried on there (3 by default); past it the message stops and waits for "Continue". 0: closing the window stops the message. The Stop button stops the work.',
-            doesBg: 'Колко пъти за едно съобщение прозорецът на Edge с чата на Copilot — затворен, докато съобщението е в работа, с X по случайност или спрял Edge — се отваря отново на същия разговор и работата продължава там (по подразбиране 3); над това съобщението спира и чака „Продължи“. 0: затварянето на прозореца спира съобщението. Работата се спира с бутона „Стоп“.',
+            doesBg: 'Колко пъти за едно съобщение прозорецът на Edge с чата на Copilot — затворен, докато съобщението е в работа, с X по случайност или спрял Edge — се отваря отново на същия разговор и работата продължава там (по подразбиране 3); над това съобщението спира и чака „Продължи“. 0: затварянето на прозореца спира съобщението. Работата се спира с бутона „Спри“.',
           },
           {
             key: 'exec.minApproaches',
@@ -3480,7 +3480,7 @@ export const SYSTEM_GUIDE: readonly GuideScreen[] = [
             en: 'The bot’s rules for commands',
             bg: 'Правилата на бота за командите',
             doesEn: 'Whether the bot’s lists hold: the refused commands, “Programs the bot may start” and “Scripts the bot may run”. Set aside, any program is started and the scripts the bot wrote run without a card, so “Run this yourself” hardly ever comes. What stays refused in every case: Git that pushes, rewrites history or throws work away; anything outside the project’s folders; the bot’s own folder and its processes; the repository’s internals; techniques security teams flag (certutil, encoded commands, running from Temp). Downloads, platforms, programs set to read only and an administrator’s policy.lock.json go by their own settings. Takes effect while a task works.',
-            doesBg: 'Дали важат списъците на бота: отказваните команди, „Програми, които ботът може да пуска“ и „Скриптове, които ботът може да пуска“. Когато са пренебрегнати, се пуска всяка програма, а скриптовете, които ботът е написал, тръгват без карта, така че „Пуснете това сами“ почти не се появява. Винаги остават отказани: Git командите, които качват, пренаписват история или изтриват работа; всичко извън папките на проекта; папката и процесите на самия бот; вътрешностите на хранилището; техниките, които екипите по сигурност следят (certutil, кодирани команди, пускане от Temp). Изтеглянията, платформите, програмите само за четене и policy.lock.json на администратор следват своите настройки. Важи и докато задача работи.',
+            doesBg: 'Дали важат списъците на бота: отказваните команди, „Програми, които ботът може да пуска“ и „Скриптове, които ботът може да пуска“. Когато са пренебрегнати, се пуска всяка програма, а скриптовете, които ботът е написал, тръгват без карта, така че „Пуснете го сами“ почти не се появява. Винаги остават отказани: Git командите, които качват, пренаписват история или изтриват работа; всичко извън папките на проекта; папката и процесите на самия бот; вътрешностите на хранилището; техниките, които екипите по сигурност следят (certutil, кодирани команди, пускане от Temp). Изтеглянията, платформите, програмите само за четене и policy.lock.json на администратор следват своите настройки. Важи и докато задача работи.',
           },
           {
             key: 'exec.ignoreRulesNever',
@@ -3668,8 +3668,8 @@ export const SYSTEM_GUIDE: readonly GuideScreen[] = [
             kind: 'checkbox',
             en: 'Written by the bot',
             bg: 'Написани от бота',
-            doesEn: 'Whether the bot runs the scripts of that kind it wrote during the work itself, .cop-tmp included. Off by default: such a script is handed to the operator on "Run this yourself". Ticked, the bot runs it — first on a card in "Run without asking, except scripts the bot wrote". The text of .ps1, .bat, .cmd, .sh and package.json scripts is checked like a command; .ts, .js and .py are not read.',
-            doesBg: 'Дали ботът пуска сам скриптовете от този вид, които е написал по време на работата, включително в .cop-tmp. Изключено по подразбиране: такъв скрипт се дава на оператора на „Пуснете го сами“. Отметнато: ботът го пуска — първо на карта при „Изпълнявай без питане, освен скриптовете на бота“. Текстът на .ps1, .bat, .cmd, .sh и скриптовете в package.json се проверява като команда; .ts, .js и .py не се четат.',
+            doesEn: 'Whether the bot runs the scripts of that kind it wrote during the work itself, in the project\'s folders (one written into .cop-tmp is refused). Off by default: such a script is handed to the operator on "Run this yourself". Ticked, the bot runs it — first on a card in "Run without asking, except scripts the bot wrote". The text of .ps1, .bat, .cmd, .sh and package.json scripts is checked like a command; .ts, .js and .py are not read.',
+            doesBg: 'Дали ботът пуска сам скриптовете от този вид, които е написал по време на работата, в папките на проекта (записан в .cop-tmp се отказва). Изключено по подразбиране: такъв скрипт се дава на оператора на „Пуснете го сами“. Отметнато: ботът го пуска — първо на карта при „Изпълнявай без питане, освен скриптовете на бота“. Текстът на .ps1, .bat, .cmd, .sh и скриптовете в package.json се проверява като команда; .ts, .js и .py не се четат.',
           },
           {
             key: 'scr.restore',

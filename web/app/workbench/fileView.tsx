@@ -31,7 +31,16 @@ const MD_VIEW_KEY = 'cop.md.view';
 export function FileView({ dir, path, onDirty, goTo, onOpenFile }: { dir: string; path: string; onDirty?: (path: string, dirty: boolean) => void; goTo?: GoTo; onOpenFile?: (path: string) => void }) {
   const { t } = useT();
   const [file, setFile] = useState<WorkspaceFile | null>(null);
-  const [text, setText] = useState('');
+  const [text, showText] = useState('');
+  /**
+   * The text as it is this moment: what was typed last is here before the page has drawn it. Ctrl+S right after a key
+   * saved the text as last drawn, without the last letters (2026-12-15).
+   */
+  const typed = useRef('');
+  const setText = useCallback((v: string) => {
+    typed.current = v;
+    showText(v);
+  }, []);
   const [err, setErr] = useState('');
   const [said, setSaid] = useState('');
   const [busy, setBusy] = useState(false);
@@ -83,7 +92,7 @@ export function FileView({ dir, path, onDirty, goTo, onOpenFile }: { dir: string
         setErr((e as Error).message);
       }
     },
-    [path, dir],
+    [path, dir, setText],
   );
   const read = useCallback(() => load(false), [load]);
   useEffect(() => {
@@ -124,14 +133,24 @@ export function FileView({ dir, path, onDirty, goTo, onOpenFile }: { dir: string
       flush();
     };
   }, [flush]);
-  // A change on disk — the chat's, another program's: with no edit the editor follows it, under one it says so.
+  /** What the editor holds now, for an answer that was asked for before. */
+  const now = useRef({ file, busy });
+  now.current = { file, busy };
+  /*
+   * A change on disk — the chat's, another program's: with no edit the editor follows it, under one it says so. An answer
+   * asked for before something was typed or saved says nothing of the editor as it is now: what was typed while it was on
+   * its way was written over, without a word (2026-12-15). It is left, and the next one looked at.
+   */
   usePoll(
     async () => {
       if (!file?.version || busy) return;
+      let missing = false;
       const f = await api.workspaceFile(path, dir).catch((e: unknown) => {
-        if ((e as { status?: number }).status === 404) setGone(true);
+        missing = (e as { status?: number }).status === 404;
         return null;
       });
+      if (now.current.file !== file || typed.current !== text || now.current.busy) return;
+      if (missing) setGone(true);
       if (f) setGone(false);
       if (!f?.version || f.version === file.version) return;
       if (dirty) setConflict(true);
@@ -193,9 +212,10 @@ export function FileView({ dir, path, onDirty, goTo, onOpenFile }: { dir: string
     if (!file || busy) return;
     setBusy(true);
     setSaid('');
+    const body = typed.current;
     try {
-      const r = await api.saveWorkspaceFile(path, text, over || again ? undefined : file.version, dir, again);
-      setFile({ ...file, text, version: r.version, size: r.size });
+      const r = await api.saveWorkspaceFile(path, body, over || again ? undefined : file.version, dir, again);
+      setFile({ ...file, text: body, version: r.version, size: r.size });
       setConflict(false);
       setGone(false);
       setSaid(t('ed.saved'));

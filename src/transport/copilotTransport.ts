@@ -44,6 +44,7 @@ import {
   Url,
   type ChatLocatorKey,
   type ChatLocators,
+  DefaultPickerLocators,
   PickerLocatorNear,
   pickerFailureKey,
   type NearPlace,
@@ -520,7 +521,7 @@ export class LocatorMissing extends Error {
  * What "Check the locators" found for one of the chat's locators (2026-11-17): something (`found`, how many), nothing
  * (`none`: its field goes red), or not looked for because what it finds was not on the page then (`not-here`): Stop
  * shows only while Copilot writes (`writing`), the rename dialog is not opened (`dialog`), no conversation to look in
- * (`noConversation`), no "More" button to open its menu with (`noMenu`). `byName`: the default "More" locator found
+ * (`noConversation`), the conversations opened stayed empty (`empty`), no "More" button to open its menu with (`noMenu`). `byName`: the default "More" locator found
  * nothing and the button was found by its name in the conversation's row, as the bot finds it then.
  */
 export type LocatorCheck = {
@@ -528,7 +529,7 @@ export type LocatorCheck = {
   key: ChatLocatorKey | `step:${string}`;
   status: 'found' | 'none' | 'not-here';
   count: number;
-  note?: 'writing' | 'dialog' | 'noConversation' | 'noMenu' | 'byName' | 'noChat' | 'attach' | 'optional' | 'gone';
+  note?: 'writing' | 'dialog' | 'noConversation' | 'empty' | 'noMenu' | 'byName' | 'noChat' | 'attach' | 'optional' | 'gone';
 };
 
 export class CopilotTransport {
@@ -590,6 +591,8 @@ export class CopilotTransport {
   private turnsGraceMs = 20_000;
   /** How long Copilot's newest answer may stand still, not written and not finished, before its locator is said. */
   private answerStillMs = 60_000;
+  /** How long "Check the locators" lets a state of the page draw what it looks for (`checkLocators`). */
+  private checkDrawMs = 10_000;
   /** The locators said already in this window, where the work went on without them: said once. */
   private readonly warned = new Set<ChatLocatorKey>();
   /** The same for the model menu's (2026-11-24). */
@@ -1113,7 +1116,21 @@ export class CopilotTransport {
       if (n === 0) await this.locatorMissing(key, why, { stopped: false, ...(chatId ? { chatId } : {}) }).catch(() => undefined);
       return n;
     };
-    const look = async (key: ChatLocatorKey, chatId?: string): Promise<number> => await record(key, await count(key, chatId), chatId);
+    /*
+     * The page is given time to draw what is looked for (live, 2026-12-15): a conversation opened by its address shows its
+     * box first and its messages, then their toolbars, a second or two later. Counted at once, the messages and Copy were
+     * said as not found, in red, with a page kept for a chatbot that held both. One wait for a state of the page, not one
+     * for each locator: several that find nothing do not add up.
+     */
+    let until = Date.now() + this.checkDrawMs;
+    const drawn = async (key: ChatLocatorKey, chatId?: string): Promise<number> => {
+      for (;;) {
+        const n = await count(key, chatId);
+        if (n > 0 || Date.now() >= until || this.p.isClosed()) return n;
+        await this.p.waitForTimeout(250);
+      }
+    };
+    const look = async (key: ChatLocatorKey, chatId?: string): Promise<number> => await record(key, await drawn(key, chatId), chatId);
     const notHere = (key: ChatLocatorKey, note: NonNullable<LocatorCheck['note']>): void => {
       out.set(key, { key, status: 'not-here', count: 0, note });
     };
@@ -1142,14 +1159,42 @@ export class CopilotTransport {
 
     // The sidebar, and the newest conversation in it, opened by its address: only read.
     const links = await look('conversationLink');
-    const href = links > 0 ? await this.el('conversationLink').first().getAttribute('href').catch(() => null) : null;
-    const chatId = href ? parseChatId(href) : null;
-    const opened = chatId ? await this.openConversation(chatId, { stepsLookOnly: true }).catch(() => false) : false;
+    const ids: string[] = [];
+    for (let i = 0; i < links && ids.length < 3; i += 1) {
+      const id = parseChatId((await this.el('conversationLink').nth(i).getAttribute('href').catch(() => null)) ?? '');
+      if (id && !ids.includes(id)) ids.push(id);
+    }
+    const IN_IT = ['turn', 'userMessage', 'answer', 'copy'] as const;
+    let chatId: string | null = null;
+    let opened = false;
+    let empty = false;
+    /*
+     * Copilot may open a conversation and leave it empty (live, 2026-12-15: more than ten seconds, nothing in it): four
+     * locators that were right were said as broken. Where its list of messages is there and holds no word, nothing can be
+     * said of them: the next conversation is tried, three at most. A list with words in it and none of them found, or no
+     * such list, is the locators'.
+     */
+    for (const id of ids) {
+      chatId = id;
+      opened = await this.openConversation(id, { stepsLookOnly: true }).catch(() => false);
+      empty = false;
+      if (!opened) break;
+      until = Date.now() + this.checkDrawMs;
+      const any = async (): Promise<boolean> => (await Promise.all(IN_IT.map((key) => count(key)))).some((n) => n > 0);
+      while (!(await any()) && Date.now() < until && !this.p.isClosed()) await this.p.waitForTimeout(250);
+      if (await any()) break;
+      const list = this.p.getByTestId(TestId.messageList);
+      empty = (await list.count().catch(() => 0)) > 0 && ((await list.first().textContent().catch(() => null)) ?? 'unread').trim() === '';
+      if (!empty) break;
+      this.emit('conversation-empty', { chatId: id, waitedMs: this.checkDrawMs });
+    }
     if (opened && chatId) {
-      for (const key of ['turn', 'userMessage', 'answer', 'copy'] as const) await look(key);
+      if (empty) for (const key of IN_IT) notHere(key, 'empty');
+      else for (const key of IN_IT) await look(key);
+      until = Math.max(until, Date.now() + this.checkDrawMs / 2);
       // Its "More" button: by the locator; at its default and finding nothing, by its name in the row, as the bot does.
       let more = this.el('chatMore', chatId).first();
-      let found = await count('chatMore', chatId);
+      let found = await drawn('chatMore', chatId);
       let note: LocatorCheck['note'];
       if (found === 0 && this.chatLocators.chatMore === DefaultChatLocators.chatMore) {
         const row = this.el('conversationLink').and(this.p.locator(`[href*="${chatId}"]`)).first();
@@ -1837,6 +1882,8 @@ Current URL: ${url}`);
       // What the sidebar calls it: its row's label is the chat's name.
       const shows = async (): Promise<string> => ((await row.getAttribute('aria-label', { timeout: 1_000 }).catch(() => null)) ?? '').trim();
       for (const form of chatNameForms(name)) {
+        // The form before it taken after all, slowly (see below): no shorter one is asked for.
+        if (refused.length > 0 && refused.includes(await shows())) break;
         await input.fill(form);
         const save = await this.renameSaveOf(input);
         /*
@@ -1869,6 +1916,22 @@ Current URL: ${url}`);
         await input.waitFor({ state: 'detached', timeout: 3_000 }).catch(async () => {
           await this.p.keyboard.press('Escape').catch(() => undefined);
         });
+        /*
+         * A dialog that stood open past the wait, saying nothing, may have been saving (live, 2026-12-15: Copilot slow, the
+         * name said as refused, and there in the sidebar a moment later). The sidebar is what counts: looked at once more.
+         */
+        const settle = Date.now() + 5_000;
+        for (;;) {
+          const now = await shows();
+          if (refused.includes(now)) {
+            wanted = now;
+            break;
+          }
+          if (Date.now() >= settle || this.p.isClosed()) break;
+          await this.p.waitForTimeout(250);
+        }
+      }
+      if (wanted === null) {
         this.emit('chat-name-failed', { chatId, name, error: `Copilot's rename dialog took none of ${refused.map((f) => `"${f}"`).join(', ')}; it was closed with Cancel` });
         return false;
       }
@@ -2059,10 +2122,10 @@ Current URL: ${url}`);
     const text = ((await button.innerText().catch(() => '')) ?? '').trim();
     const label = (await button.getAttribute('aria-label').catch(() => null)) ?? '';
     // The aria-label is the control's name ("Model Selector"); the text is the value ("Auto").
-    return text.length > 0 ? text.split('\n')[0].trim() : label.replace(Model.buttonLabel, '').trim() || null;
+    return text.length > 0 ? text.split('\n')[0].trim() : label.replace(Model.buttonLabel, '').replace(/[,\s]+$/, '').trim() || null;
   }
 
-  /** The picker button by the locator in force (Settings' own since 2026-10-24, else `button#gptModeSwitcher`). */
+  /** The picker button by the locator in force (Settings' own since 2026-10-24, else the default). */
   private modelButton(): Locator {
     return this.p.locator(playwrightSelector(this.locators.button));
   }
@@ -2080,7 +2143,9 @@ Current URL: ${url}`);
     const deadline = Date.now() + timeoutMs;
     do {
       // One that shows first (2026-11-24): a page with Chat and Cowork can keep the button of the part not shown.
-      for (const found of [this.modelButton(), this.p.getByRole('button', { name: Model.buttonLabel, exact: false })]) {
+      // With the default, the one known by its id before one known by its label only: Cowork's own can carry the label too.
+      const byId = this.locators.button === DefaultPickerLocators.button ? [this.p.locator(Model.button)] : [];
+      for (const found of [...byId, this.modelButton(), this.p.getByRole('button', { name: Model.buttonLabel, exact: false })]) {
         const shown = found.filter({ visible: true });
         if ((await shown.count().catch(() => 0)) > 0) return shown.first();
       }

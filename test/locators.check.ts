@@ -205,7 +205,7 @@ console.log('\n--- the model menu\'s locators (2026-11-24): kept as the chat\'s 
     const say = (key: string, locator: string): void => {
       bus.publish({ sessionId: 's1', type: 'browser:locator-missing', level: 'warn', message: 'x', data: { key, locator, why: 'the model button was not on the page', stopped: false, html: page } });
     };
-    say('picker:button', 'button#gptModeSwitcher');
+    say('picker:button', DefaultPickerLocators.button);
     say('picker:model', DefaultPickerLocators.model);
     say('picker:nope', 'x');
     await waitFor('kept', async () => ((await list()).length === 2 ? true : null), 10_000).catch(() => undefined);

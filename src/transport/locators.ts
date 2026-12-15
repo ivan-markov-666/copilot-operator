@@ -165,7 +165,8 @@ export type PickerLocatorKey = (typeof PICKER_LOCATOR_KEYS)[number];
 export type PickerLocators = Record<PickerLocatorKey, string>;
 
 export const DefaultPickerLocators: PickerLocators = {
-  button: 'button#gptModeSwitcher',
+  // The id went from the page by 2026-12-15; its label there is "Auto, Model Selector", the model in force first.
+  button: 'button#gptModeSwitcher, button[aria-label$="Model Selector"]',
   rows: '[role="menuitemradio"],[role="menuitemcheckbox"],[role="option"],[role="radio"],[role="menuitem"]',
   // The operator's three, each found once ("1 of 1") on the work page of 2026-10-24.
   model: `//div[text()='${MODEL_NAME}']/parent::span/parent::span/parent::div`,
@@ -281,7 +282,8 @@ export const FILE_STEM = '{$file_stem}';
 export const DefaultChatLocators: ChatLocators = {
   composer: '#m365-chat-editor-target-element, [data-test-id="chat-input-wrapper"] [role="textbox"][contenteditable="true"]',
   send: '[data-test-id="chat-input-wrapper"] >> role=button[name="Send"]',
-  userMessage: '[id^="user-message-"]',
+  // Not its hidden heading ("You said:"), whose id ends in -title (live page, 2026-12-15).
+  userMessage: '[id^="user-message-"]:not([id$="-title"])',
   turn: '[data-testid="m365-chat-llm-web-ui-chat-message"]',
   answer: '[data-testid="copilot-message-div"]',
   copy: '[data-testid="CopyButtonTestId"]',

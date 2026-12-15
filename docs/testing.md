@@ -1,5 +1,9 @@
 # Testing it for the first time
 
+> **A record, not instructions.** This is the first-time procedure of the first version (September 2026). Parts of it test
+> things since removed, such as a step that downloads a script. To start using the program, see the
+> [README](../README.md); for the checks, [`development.md`](development.md).
+
 Nine steps, ordered so that each one only starts if the previous one worked. The early ones
 cost nothing and need no account; the risk climbs slowly. Do them in order, on the Windows
 machine that will actually run the bot.

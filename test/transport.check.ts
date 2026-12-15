@@ -1326,6 +1326,11 @@ try {
     const startedStays = Date.now();
     t.check('a dialog that stays open with the name in the sidebar: named, whole, no refusal, the dialog closed', [await stays.transport.nameChat('ID-42', 'op/x/a-dialog-that-stays'), named(stays.events, 'chat-name-refused').length, await stays.page.locator('#new-session-name').count(), await stays.page.locator('a[href="/chat/conversation/ID-42"]').getAttribute('aria-label')], ['op/x/a-dialog-that-stays', 0, 0, 'op/x/a-dialog-that-stays']);
     t.truthy('and at once, not after ten seconds', Date.now() - startedStays < 8_000, Date.now() - startedStays);
+
+    // Copilot slower than the wait (live, 2026-12-15): the name in the sidebar only after ten seconds; it was said as refused.
+    const LATE = "d.querySelector('[data-count=\"Save\"]').addEventListener('click', (e) => { e.stopImmediatePropagation(); const n = d.querySelector('input').value; if (window.saving) return; window.saving = true; setTimeout(() => { target.setAttribute('aria-label', n); target.textContent = n; }, 11500); }, true); document.body.appendChild(d);";
+    const tardy = await fixture('rename-tardy', SIDEBAR(true, 'escape').replace('document.body.appendChild(d);', LATE));
+    t.check('a name saved after the wait: named by it, not said as failed, the dialog closed', [await tardy.transport.nameChat('ID-42', 'op/x/a-name-saved-late'), named(tardy.events, 'chat-name-failed').length, await tardy.page.locator('#new-session-name').count()], ['op/x/a-name-saved-late', 0, 0]);
   });
 
   // -------------------------------------------------------------------------------------------
@@ -1583,7 +1588,12 @@ try {
     const A = '66666666-7777-8888-9999-aaaaaaaaaaaa';
     const B = '77777777-8888-9999-aaaa-bbbbbbbbbbbb';
     const HOME = 'https://m365.cloud.microsoft/chat?es=SSR';
-    const state = { conversations: true };
+    const state = { conversations: true, late: false, empty: [] as string[] };
+    // As the live page draws a conversation opened by its address (2026-12-15): the box, then the messages, then their toolbars.
+    const late = (): string =>
+      `${chat()}<main></main><script>const main = document.querySelector('main');
+        setTimeout(() => { main.innerHTML = '<div data-testid="m365-chat-llm-web-ui-chat-message"><div id="user-message-1">hello</div><div data-testid="copilot-message-div">hi <span id="bar"></span></div></div>'; }, 1500);
+        setTimeout(() => { document.getElementById('bar').innerHTML = '<button data-testid="CopyButtonTestId" aria-label="Copy Response">copy</button>'; }, 3000);</script>`;
     const side = (): string => (state.conversations ? `<nav><a href="/chat/conversation/${A}" aria-label="newest">newest</a><a href="/chat/conversation/${B}" aria-label="older">older</a></nav>` : '<nav></nav>');
     const chat = (): string =>
       `<script>window.sends = 0;</script>${side()}<div data-test-id="chat-input-wrapper"><span id="m365-chat-editor-target-element" contenteditable="true" style="display:inline-block;min-width:200px;min-height:20px"></span>` +
@@ -1595,11 +1605,11 @@ try {
       `<script>document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelector('[role=menu]')?.remove(); });</script>`;
     const open = async (name: string, chatLocators?: Record<string, string>): Promise<Fixture> => {
       const f = await fixture(name, '<p>blank</p>', { signInTimeoutMs: 2_000, ...(chatLocators ? { chatLocators } : {}) });
-      Object.assign(f.transport as unknown as { firstLookMs: number; settleMs: number }, { firstLookMs: 4_000, settleMs: 300 });
+      Object.assign(f.transport as unknown as { firstLookMs: number; settleMs: number; checkDrawMs: number }, { firstLookMs: 4_000, settleMs: 300, checkDrawMs: 5_000 });
       await f.page.route(/^https:\/\/m365\.cloud\.microsoft\//, async (route) => {
         if (route.request().resourceType() !== 'document') return await route.fulfill({ status: 204, body: '' });
         const id = parseChatId(route.request().url());
-        return await route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html><meta charset="utf-8">${id ? conversation() : chat()}` });
+        return await route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<!doctype html><meta charset="utf-8">${id ? (state.empty.includes(id) ? `${chat()}<main><div data-testid="MessageListContainer"></div></main>` : state.late ? late() : conversation().split(`conversation-id="${A}"`).join(`conversation-id="${id}"`)) : chat()}` });
       });
       await f.transport.ensureSignedIn(HOME);
       return f;
@@ -1616,6 +1626,25 @@ try {
     ]);
     t.check('only read: nothing sent, the letter for Send taken out, the menu closed, on the newest conversation', [await value<number>(a.page, 'sends'), await a.page.locator('#m365-chat-editor-target-element').innerText(), await a.page.locator('[role=menu]').count(), parseChatId(a.page.url())], [0, '', 0, A]);
     t.check('nothing said as missing', named(a.events, 'locator-missing').length, 0);
+
+    // A conversation that draws its messages after its box, and their Copy after them: waited for, not said as missing.
+    state.late = true;
+    const l = await open('check-late');
+    const slow = await l.transport.checkLocators();
+    t.check('drawn late: found all the same', table(slow).filter((x) => /^(turn|userMessage|answer|copy):/.test(x)), ['userMessage:found:1', 'turn:found:1', 'answer:found:1', 'copy:found:1']);
+    t.check('and none of them said as missing', named(l.events, 'locator-missing').map((e) => e.detail?.key).filter((k) => ['turn', 'userMessage', 'answer', 'copy'].includes(String(k))), []);
+    state.late = false;
+
+    // A conversation Copilot opens empty and leaves so: the next one is looked in; all of them empty: said so, no locator blamed.
+    const InIt = /^(turn|userMessage|answer|copy):/;
+    state.empty = [A];
+    const e1 = await open('check-empty-one');
+    const next = await e1.transport.checkLocators();
+    t.check('the newest conversation empty: looked for in the next', [table(next).filter((x) => InIt.test(x)), table(next).find((x) => x.startsWith('chatMore:')), named(e1.events, 'locator-missing').length], [['userMessage:found:1', 'turn:found:2', 'answer:found:1', 'copy:found:1'], 'chatMore:found:1', 0]);
+    state.empty = [A, B];
+    const e2 = await open('check-empty-all');
+    t.check('every one empty: nothing to look in, and no locator said as missing', [table(await e2.transport.checkLocators()).filter((x) => InIt.test(x)), named(e2.events, 'locator-missing').map((e) => e.detail?.key).filter((k) => InIt.test(`${String(k)}:`))], [['userMessage:not-here:empty', 'turn:not-here:empty', 'answer:not-here:empty', 'copy:not-here:empty'], []]);
+    state.empty = [];
 
     // One set in Settings that finds nothing: said, as a failure the work went on without, its HTML kept.
     const b = await open('check-bad', { copy: '[data-testid="NoSuchCopy"]' });

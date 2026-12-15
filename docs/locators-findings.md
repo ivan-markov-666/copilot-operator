@@ -3,6 +3,11 @@
 Captured live on 2026-09-17 from a signed-in tenant at `https://m365.cloud.microsoft/chat`.
 The machine-readable version lives in `src/transport/locators.ts`.
 
+**Looked at again on 2026-12-15** (`copilot.cloud.microsoft`), every locator in the state it shows in; the pieces of the page are in
+`test/live-page.check.ts`. Changed since the notes below: the model button has no id (`gptModeSwitcher` is gone) and its label is
+`Auto, Model Selector`, the model in force first; a sent message has a hidden heading beside it (`user-message-…-title`, "You said:");
+an attached file is a `data-composer-chip` with a "Remove <file>" button, uploading while a `role="progressbar"` is in it; the box has no id.
+
 ## What is stable and what is not
 
 - **Stable:** `data-testid` attributes and `aria-label` values. Use `getByTestId` / `getByRole` / `getByLabel`.

@@ -656,7 +656,8 @@ try {
   t.check('their defaults: what the bot looked for before they were editable', DefaultChatLocators, {
     composer: '#m365-chat-editor-target-element, [data-test-id="chat-input-wrapper"] [role="textbox"][contenteditable="true"]',
     send: '[data-test-id="chat-input-wrapper"] >> role=button[name="Send"]',
-    userMessage: '[id^="user-message-"]',
+    // Changed on purpose (live page, 2026-12-15): not the message's hidden heading, "You said:".
+    userMessage: '[id^="user-message-"]:not([id$="-title"])',
     turn: '[data-testid="m365-chat-llm-web-ui-chat-message"]',
     answer: '[data-testid="copilot-message-div"]',
     copy: '[data-testid="CopyButtonTestId"]',

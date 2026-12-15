@@ -3229,8 +3229,21 @@ export class OperatorService {
     if (at < 0) return { ok: false, problem: 'That message is not in the conversation.' };
     const task = session.tasks[at]!;
     // A message that never ran changed nothing: it is only taken out, with the ones after it.
-    const firstRan = session.tasks.slice(at).find((t) => t.checkpoint);
+    const firstRan = session.tasks.slice(at).find((t) => t.startedAt || t.checkpoint);
     const dir = session.projectDir?.trim() || '';
+    /*
+     * One that ran with no photograph before it (a folder outside git, or with no commit yet) cannot be undone. Until
+     * 2026-12-15 it was taken out all the same, and the page and Copilot were told the folder was as before it, with
+     * every file it had written still there; or, one after it having a photograph, the folder went back only to that.
+     */
+    if (firstRan && !firstRan.checkpoint) {
+      return {
+        ok: false,
+        problem:
+          `The folder cannot be put back to before this message: it was not recorded before "${firstRan.title}" ran. That needs a git repository with at least one commit ` +
+          '(git init, then a first commit); messages sent after that can be gone back on. Nothing was changed.',
+      };
+    }
     let safety: string | undefined;
     if (firstRan?.checkpoint) {
       const other = await this.runningIn(dir);

@@ -13,6 +13,7 @@
  */
 import { chromium, type Page } from 'playwright';
 import { CopilotTransport } from '../src/transport/copilotTransport.js';
+import { DefaultPickerLocators } from '../src/transport/locators.js';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -176,7 +177,7 @@ try {
     const any = PAGE.replace('__MODE__', 'any');
 
     const gone = await run(any.replace('id="gptModeSwitcher" aria-label="Model Selector"', 'id="newButton" aria-label="Pick"').replace("getElementById('gptModeSwitcher')", "getElementById('newButton')"), async (tr) => await tr.listModels());
-    t.check('no model button: said once, the work not stopped, its locator as it is in force', [at(gone.said), gone.said[0]?.locator], [[['picker:button', false]], 'button#gptModeSwitcher']);
+    t.check('no model button: said once, the work not stopped, its locator as it is in force', [at(gone.said), gone.said[0]?.locator], [[['picker:button', false]], DefaultPickerLocators.button]);
     t.truthy('the page is kept, with what is there instead, none of the bot\'s marks in it', gone.files.includes('id="newButton"') && !gone.files.includes('data-cop-'), gone.files.slice(0, 400));
     t.truthy('and the reading says where the file is', (gone.got as { note?: string }).note?.includes('The model menu\'s locators') === true, (gone.got as { note?: string }).note);
 
@@ -349,7 +350,7 @@ try {
   console.log('\n=== the operator\'s locators, on the work machine\'s menu ===');
   {
     const { templateTarget } = await import('../src/transport/copilotTransport.js');
-    const { DefaultPickerLocators, fillLocator, pickerLocatorProblem, resolvePickerLocators, playwrightSelector } = await import('../src/transport/locators.js');
+    const { fillLocator, pickerLocatorProblem, resolvePickerLocators, playwrightSelector } = await import('../src/transport/locators.js');
     // The button may drop the last word of the name, no more (2026-10-06): "GPT" alone took every GPT model for set.
     const { buttonShows } = await import('../src/transport/modelMatch.js');
     /** Where each model is, read from the page once, as Settings' list gives a run its places. */

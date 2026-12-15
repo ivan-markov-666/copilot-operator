@@ -1830,7 +1830,8 @@ try {
    * there, the red goes.
    */
   await scenario('A locator of the model menu that found nothing: the banner, its field in red in Settings, fixed there', {}, async (h, page, url) => {
-    h.ops.recordLocatorFailure({ key: 'picker:button', locator: 'button#gptModeSwitcher', why: 'the model button was not on the page when the list of models was read', stopped: false });
+    const { DefaultPickerLocators } = await import('../src/transport/locators.js');
+    h.ops.recordLocatorFailure({ key: 'picker:button', locator: DefaultPickerLocators.button, why: 'the model button was not on the page when the list of models was read', stopped: false });
     await waitFor('kept', async () => ((await h.call<unknown[]>('GET', '/locators/failures')).length ? true : null), 10_000).catch(() => undefined);
     await page.goto(url('/system'));
     const banner = page.locator('.locator-failure[data-locator="picker:button"]');
@@ -2978,6 +2979,70 @@ try {
     t.check('saved there again, with the edit', existsSync(join(h.repo, 'later.ts')) ? readFileSync(join(h.repo, 'later.ts'), 'utf8') : null, 'export const l = 1;\n// kept');
   });
 
+  /*
+   * Found by a check that failed under load (2026-12-15): the editor asks for the file every few seconds, and an answer that
+   * came after the typing had begun was taken as if there were no edit yet: what was typed went, without a word.
+   */
+  await scenario('the editor: an answer asked for before the typing began does not write over it', {}, async (h, page, url) => {
+    const file = join(h.repo, 'slow.ts');
+    writeFileSync(file, 'export const s = 1;\n');
+    await page.goto(url('/'));
+    await page.getByRole('tree', { name: en['wb.files']! }).getByRole('button', { name: 'slow.ts' }).click();
+    const pane = page.locator('.wb-file-pane:not([hidden])');
+    await editorText(pane);
+    // The next time the file is asked for, its answer is held until `go`; with `first`, as the file was before it was held.
+    const hold = async (first: boolean): Promise<{ asked: Promise<void>; go: () => void; given: Promise<void> }> => {
+      let asked = (): void => undefined;
+      let go = (): void => undefined;
+      let given = (): void => undefined;
+      const out = { asked: new Promise<void>((r) => (asked = r)), go: () => go(), given: new Promise<void>((r) => (given = r)) };
+      const gate = new Promise<void>((r) => (go = r));
+      await page.route(
+        (u) => u.pathname.endsWith('/workspace/file') && u.searchParams.get('path') === 'slow.ts',
+        async (route) => {
+          if (route.request().method() !== 'GET') return await route.fallback();
+          const early = first ? await route.fetch() : null;
+          asked();
+          await gate;
+          await route.fulfill({ response: early ?? (await route.fetch()) });
+          given();
+        },
+        { times: 1 },
+      );
+      return out;
+    };
+    const typed = await hold(false);
+    await typed.asked;
+    await pane.locator('.ed-monaco .view-lines').click();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('// typed meanwhile');
+    await page.getByRole('tab', { name: /slow\.ts/ }).locator('.wb-unsaved').waitFor();
+    writeFileSync(file, 'export const s = 2;\n');
+    typed.go();
+    await typed.given;
+    await page.waitForTimeout(700);
+    t.check('what was typed is still there, not saved', [(await editorText(pane)).endsWith('// typed meanwhile'), await page.getByRole('tab', { name: /slow\.ts/ }).locator('.wb-unsaved').count()], [true, 1]);
+    const kept = await page.evaluate(() => localStorage.getItem('cop.drafts.v1') ?? '');
+    t.truthy('and kept in the browser', kept.includes('// typed meanwhile'), kept.slice(0, 300));
+    await pane.locator('.ed-conflict').waitFor({ timeout: 15_000 }).catch(() => undefined);
+    t.check('the change on disk is said', await pane.locator('.ed-conflict').count(), 1);
+
+    // The same with a save in between: the answer holds the file as it was before it.
+    await pane.locator('.ed-conflict').getByRole('button', { name: en['ed.saveOver']!, exact: true }).click();
+    await pane.locator('.ed-conflict').waitFor({ state: 'detached', timeout: 10_000 }).catch(() => undefined);
+    const saved = await hold(true);
+    await saved.asked;
+    await pane.locator('.ed-monaco .view-lines').click();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type(', and saved');
+    await page.keyboard.press('Control+s');
+    await page.getByRole('tab', { name: /slow\.ts/ }).locator('.wb-unsaved').waitFor({ state: 'detached' });
+    saved.go();
+    await saved.given;
+    await page.waitForTimeout(700);
+    t.check('saved while an answer was on its way: the editor keeps what was saved', [(await editorText(pane)).endsWith('// typed meanwhile, and saved'), readFileSync(file, 'utf8').endsWith('// typed meanwhile, and saved')], [true, true]);
+  });
+
   // Third hunt (2026-11-20): a second browser tab, its editor clean, dropped the first tab's kept edit when the file changed.
   await scenario("the editor: a second browser tab does not drop the first one's kept edit", {}, async (h, page, url, context) => {
     writeFileSync(join(h.repo, 'both.ts'), 'export const b = 1;\n');
@@ -2994,7 +3059,8 @@ try {
     await page.keyboard.press('Control+End');
     await page.keyboard.type('// first tab');
     await page.getByRole('tab', { name: /both\.ts/ }).locator('.wb-unsaved').waitFor();
-    await page.waitForTimeout(800);
+    const keptBy = await page.waitForFunction(() => (localStorage.getItem('cop.drafts.v1') ?? '').includes('// first tab'), undefined, { timeout: 15_000 }).then(() => true, () => false);
+    t.check('kept as it is typed', keptBy, true);
     // The chat changes it on disk: the clean second tab follows it.
     writeFileSync(join(h.repo, 'both.ts'), 'export const b = 2;\n');
     await second.waitForFunction(() => document.querySelector('.wb-file-pane:not([hidden]) .ed-monaco')?.textContent?.includes('b = 2'), undefined, { timeout: 15_000 }).catch(() => undefined);

@@ -14,7 +14,7 @@ export type LocatorCheckRef = {
   key: ChatKey | `step:${string}`;
   status: 'found' | 'none' | 'not-here';
   count: number;
-  note?: 'writing' | 'dialog' | 'noConversation' | 'noMenu' | 'byName' | 'noChat' | 'attach' | 'optional' | 'gone';
+  note?: 'writing' | 'dialog' | 'noConversation' | 'empty' | 'noMenu' | 'byName' | 'noChat' | 'attach' | 'optional' | 'gone';
 };
 
 export type LocatorFailureRef = {
