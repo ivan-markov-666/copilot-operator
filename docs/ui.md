@@ -656,8 +656,10 @@ internet. Its theme follows the page's, and its size the text size; it keeps a f
 keeps the text: what is typed is handed up, and a text set from outside — read again from disk, "Revert my changes" —
 comes with a new `reset` and replaces the editor's (a value merely handed back is never put back: that scrambled fast
 typing). Save is an editor action, not a command: Monaco keeps a command for the page, and Ctrl+S saved the file opened
-last. The language picker still chooses its language. DOMPurify, which Monaco brings, is held at 3.4.17 by
-`overrides` in package.json (`npm ls` calls that "invalid" in a workspace; it is not). The package carries
+last. The language picker still chooses its language. DOMPurify, which Monaco and mermaid bring, and the
+PostCSS that Next.js builds with are held by `overrides` in package.json at versions with no known weakness (2026-12-21:
+DOMPurify 3.5.2, PostCSS 8.5.35); `npm audit` is to say none. Change a lock entry with `npm update <name>`: one deleted
+from package-lock.json by hand is not installed again, and `npm audit` then says nothing of it. The package carries
 `dist/web/third-party-notices.txt`: the licences of everything the interface is built from
 (`scripts/thirdPartyNotices.mjs`).
 
