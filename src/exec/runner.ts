@@ -21,13 +21,14 @@
  */
 import { spawn } from 'node:child_process';
 import { createWriteStream, existsSync, type WriteStream } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { appendFile, mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 
 import { effectiveShell, invocationFor, missingShellProblem, resolveShell, type ResolvedShell, type Shell, type ShellProblem } from './shells.js';
 import { stopTree, type ProcessTracker } from './processes.js';
 import { stepEnvironment } from './stepEnv.js';
+import { removeAddedBoms } from './bomRepair.js';
 import { closePasswordWindows, passwordWindowOpen } from '../vcs/remoteAuth.js';
 
 /** How long a step is quiet before Git's password window is looked for, and how often then. */
@@ -299,7 +300,7 @@ export async function runStep(
 
   const { file, args, windowsVerbatimArguments } = invocationFor(resolved, req.command, req.scriptArgs);
 
-  return await new Promise<RunResult>((resolve) => {
+  const result = await new Promise<RunResult>((resolve) => {
     let stdout = '';
     let stderr = '';
     /** Past the cap: the end of each stream, kept as it goes, and how much was left out between the start and it. */
@@ -567,4 +568,18 @@ export async function runStep(
     };
     opts.signal?.addEventListener('abort', onAbort, { once: true });
   });
+  /*
+   * Under Windows PowerShell 5.1 the file commands write UTF-8 with a BOM (`PWSH5_FILES`): taken off the files this step
+   * wrote that had none before it (`bomRepair.ts`).
+   */
+  if (resolved.shell === 'powershell' && !Array.isArray(req.scriptArgs) && result.outcome !== 'spawn-error') {
+    const taken = await removeAddedBoms(req.cwd, startedAt).catch(() => []);
+    // after the log's own end, which is written as the step settles
+    if (!log.closed) await new Promise<void>((done) => {
+      log.once('close', () => done());
+      setTimeout(done, 2_000).unref();
+    });
+    if (taken.length > 0) await appendFile(req.logPath, `# the BOM Windows PowerShell added taken off: ${taken.join(', ')}\n`).catch(() => undefined);
+  }
+  return result;
 }

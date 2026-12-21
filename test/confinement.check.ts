@@ -359,5 +359,41 @@ console.log('\n--- a line of code put together and inserted into a file is text,
   }
 }
 
+console.log('\n--- an import written with [regex]::Replace, into a list of lines, or by Set-Content $p $text (2026-12-21, at work) ---');
+{
+  /*
+   * At work again: `import { BillFields, BillOutputFields, type BillMutator } from '../common'` and `from '../data-driven'`
+   * added to rules-engine/src/tests/api/e2e/fixtures/domain/er-bill-classification.fixtures.ts were refused as climbing out
+   * to C:\Projects\common. One iteration's form passed, the next one's did not: the forms the text was written by were known
+   * one by one, and these three were not.
+   */
+  const NL = String.fromCharCode(10);
+  const P = 'rules-engine/src/tests/api/e2e/fixtures/domain/er-bill-classification.fixtures.ts';
+  const L1 = "import { BillFields, BillOutputFields, type BillMutator } from '../common';";
+  const L2 = "import type { CustomAssertion } from '../data-driven';";
+  const root = String.raw`C:\Projects\casualty.gl.datacapture.automationtests`;
+  const w = { roots: [root], cwd: root };
+  for (const [what, cmd] of [
+    ['[regex]::Replace into what is written', `$p='${P}'; $s=[IO.File]::ReadAllText($p); $s=[regex]::Replace($s, "import \\{[^}]*\\} from '../common';", "${L1}\`r\`n${L2}"); [IO.File]::WriteAllText($p,$s)`],
+    ['[regex]::Replace written by Set-Content', `$s = Get-Content '${P}' -Raw; $s = [regex]::Replace($s, '^', "${L2}\`n"); Set-Content -Path '${P}' -Value $s -NoNewline`],
+    ['a list of lines: a line set and one inserted', [`$p = '${P}'`, `$lines = [System.Collections.Generic.List[string]](Get-Content $p)`, `$lines.Insert(1, "${L2}")`, `$lines[0] = "${L1}"`, `Set-Content -Path $p -Value $lines -Encoding utf8`].join(NL)],
+    ['a list of lines: a line added', [`$lines = [System.Collections.Generic.List[string]](Get-Content '${P}')`, `$lines.Add("${L2}")`, `[IO.File]::WriteAllLines('${P}', $lines)`].join(NL)],
+    ['an array of lines: a line set', [`$lines = Get-Content '${P}'`, `$lines[0] = "${L1}"`, `$lines | Set-Content '${P}'`].join(NL)],
+    ['Set-Content with the path in a variable and the text after it', `$p='${P}'; $s=Get-Content $p -Raw; $i=$s.IndexOf("from '../common'"); $s=$s.Substring(0,$i) + "from '../common';\`r\`n${L2}" + $s.Substring($i+16); Set-Content $p $s -NoNewline`],
+  ] as const) {
+    check(`runs: ${what}`, confinementRefusal(cmd, w), null);
+  }
+  for (const [what, cmd] of [
+    ['a file outside read into [regex]::Replace', `$s = [regex]::Replace((Get-Content '..\\..\\secret.txt' -Raw), 'a', 'b'); Set-Content a.txt -Value $s`],
+    ['a file outside added to a list', [`$lines = [System.Collections.Generic.List[string]]::new()`, `$lines.Add((Get-Content '..\\..\\secret.txt'))`, `Set-Content a.txt -Value $lines`].join(NL)],
+    ['a path set into a list and used as one', [`$l = [System.Collections.Generic.List[string]]::new()`, `$l.Add('..\\..\\x.txt')`, `Remove-Item $l[0]`].join(NL)],
+    ['a path put in an array and used as one', [`$a = @('x')`, `$a[0] = '..\\..\\x.txt'`, `Remove-Item $a[0]`].join(NL)],
+    ['Set-Content to a path outside in a variable', [`$p = '..\\..\\x.txt'`, `Set-Content $p 'hi'`].join(NL)],
+    ['node reading a file outside', `node -e "console.log(require('fs').readFileSync('../../secret.txt','utf8'))"`],
+  ] as const) {
+    check(`refused: ${what}`, confinementRefusal(cmd, w) !== null, true);
+  }
+}
+
 console.log('\nwrong:', wrong, '(expect 0)');
 if (wrong > 0) process.exitCode = 1;

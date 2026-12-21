@@ -438,7 +438,9 @@ Set-Content -NoNewline -Path .\.cop-tmp\notes.md -Value @'
 Keep `-NoNewline` and the empty line before `'@`: without
 them `Set-Content` adds a Windows line ending after the last line while the lines of the
 here-string end in LF, and a file with two kinds of line ending is sent back to you. When you
-change an existing file, keep the line endings it already has. The difference is not cosmetic: what the file contains
+change an existing file, keep the line endings it already has. Change files with PowerShell — `Set-Content`,
+`.Replace(`, `-replace`, `[IO.File]::WriteAllText` — not with `node -e` or `python -c`: code given to an interpreter is
+run, so a `'../common'` in it is read as a path from the working folder and the step is refused. The difference is not cosmetic: what the file contains
 passed through a step that was read and screened, and it is in the project where it can be read
 afterwards, rather than arriving from the chat as something nobody saw.
 

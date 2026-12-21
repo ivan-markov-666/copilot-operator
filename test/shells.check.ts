@@ -28,7 +28,7 @@ import { mkdtemp, rm, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
-import { PWSH_UTF8,
+import { PWSH_UTF8, PWSH5_FILES,
   availableShells,
   detectShells,
   effectiveShell,
@@ -119,7 +119,7 @@ check('and does not rename what was asked for', effectiveShell('pwsh', withoutPw
 console.log('\n--- how each shell is invoked ---');
 const psCall = invocationFor({ requested: 'pwsh', shell: 'pwsh', path: 'P:\\pwsh.exe' }, 'Get-Date');
 // RemoteSigned, not Bypass: nothing is downloaded, and a script marked as from the web must not run.
-check('pwsh takes -Command, with the console in UTF-8 first', psCall.args.join(' '), `-NoProfile -NonInteractive -Command ${PWSH_UTF8}Get-Date`);
+check('pwsh takes -Command, with the console in UTF-8 first, and the files under 5.1', psCall.args.join(' '), `-NoProfile -NonInteractive -Command ${PWSH_UTF8}${PWSH5_FILES}Get-Date`);
 check('at the executable that was resolved', psCall.file, 'P:\\pwsh.exe');
 check('and Node quotes its arguments, as before', psCall.windowsVerbatimArguments, false);
 /*

@@ -152,7 +152,7 @@ const TEXT_VALUE = String.raw`(?:${STRING}|@?\(\s*(?:${STRING}\s*,?\s*)*\)(?:\s*
  * WriteAllText's path is read up to its own comma, past one in a parenthesis of it (2026-12-03: `WriteAllText(('a' -replace 'a',
  * '..\..\x'), 'hi')` took the path's second half for the text, and wrote outside the project unread).
  */
-const CONTENT_LEAD = String.raw`-(?:Value|InputObject)\s+|::(?:Write|Append)All(?:Text|Lines)\s*\((?:[^,()]|\([^()]*\))*,\s*|\b(?:Set|Add)-Content\s+(?:-(?:Path|LiteralPath)\s+)?(?:${STRING}|[^\s;|&()"'$-][^\s;|&()"'$]*)\s+`;
+const CONTENT_LEAD = String.raw`-(?:Value|InputObject)\s+|::(?:Write|Append)All(?:Text|Lines)\s*\((?:[^,()]|\([^()]*\))*,\s*|\b(?:Set|Add)-Content\s+(?:-(?:Path|LiteralPath)\s+)?(?:${STRING}|[^\s;|&()"'$-][^\s;|&()"'$]*|\$\{?\w+\}?)\s+`;
 /** The text after `-Value`/`-InputObject`, the content argument of `WriteAllText`/`AppendAllText`, or Set-Content's positional text. */
 const CONTENT_ARGUMENT = new RegExp(`(${CONTENT_LEAD})${TEXT_VALUE}`, 'gi');
 
@@ -207,7 +207,7 @@ function withoutWrittenText(command: string): string {
 /** A pipe into what writes its input into a file. */
 const WRITER_PIPE = /\|\s*(?:Set-Content|Add-Content|Out-File|Tee-Object|sc|ac)\b/gi;
 /** Where a parenthesised text to write starts: `-Value (`, `-InputObject (`, and Set-Content's positional `(`. */
-const CONTENT_PAREN = /-(?:Value|InputObject)\s+\(|\b(?:Set|Add)-Content\s+(?:-(?:Path|LiteralPath)\s+)?(?:'x*'|"x*"|[^\s;|&()"'$-][^\s;|&()"'$]*)\s+\(/gi;
+const CONTENT_PAREN = /-(?:Value|InputObject)\s+\(|\b(?:Set|Add)-Content\s+(?:-(?:Path|LiteralPath)\s+)?(?:'x*'|"x*"|[^\s;|&()"'$-][^\s;|&()"'$]*|\$\{?\w+\}?)\s+\(/gi;
 const WRITE_ALL = /::(?:Write|Append)All(?:Text|Lines)\s*\(/gi;
 
 /** The line with every quoted string's content masked, its quotes and length kept: its shape, without its words. */
@@ -245,7 +245,16 @@ function inTheValue(m: string, from: number, at: number): boolean {
   return true;
 }
 /** a call that makes text of text: what is given to it ends up in the text */
-const TEXT_CALL = /(?:\.(?:Replace|Insert|Remove|Substring|Trim|TrimStart|TrimEnd|PadLeft|PadRight|ToUpper|ToLower|ToUpperInvariant|ToLowerInvariant|Split)|\[string\]::(?:Join|Format|Concat)|\s-[ci]?(?:replace|join|split)|\s-f)$/i;
+const TEXT_CALL = /(?:\.(?:Replace|Insert|Remove|Substring|Trim|TrimStart|TrimEnd|PadLeft|PadRight|ToUpper|ToLower|ToUpperInvariant|ToLowerInvariant|Split)|\[string\]::(?:Join|Format|Concat)|\[regex\]::Replace|\s-[ci]?(?:replace|join|split)|\s-f)$/i;
+/** an index after a variable: `$lines[0]`, `$map['key']` */
+const INDEX = String.raw`(?:\[[^\]\r\n]*\])?`;
+/**
+ * A variable given a value as a statement: whole, or one of its lines (2026-12-21, at work: `$lines[0] = "import … '../common'"`
+ * in a list of lines written to the file was refused as climbing out of the project).
+ */
+const ASSIGNED_AT = String.raw`\$(\w+)${INDEX}\s*\+?=(?!=)`;
+/** A line put into a list as a statement: `$lines.Insert(1, …)`, `$lines.Add(…)`, `[void]$lines.AddRange(…)` (2026-12-21). */
+const ADDED_AT = String.raw`\$(\w+)\.(?:Add|AddRange|Insert|InsertRange)\s*\(`;
 /** what may come right before a part of a text's value: the start, an opening, an assignment, `+`, or an operator on text */
 const VALUE_BEFORE = /(?:^|[(,+={;|@\n]|\s-[ci]?(?:replace|join|split)|\s-f)$/i;
 
@@ -275,8 +284,14 @@ function withoutReplacedText(line: string, contentOnly: (name: string) => boolea
       const end = start + part.length;
       const pipes = [...part.matchAll(WRITER_PIPE)];
       if (pipes.length > 0) regions.push([start, start + pipes[pipes.length - 1]!.index!]);
-      const assigned = /^\s*\$(\w+)\s*\+?=(?!=)/.exec(part);
+      const assigned = new RegExp(String.raw`^\s*${ASSIGNED_AT}`).exec(part);
       if (assigned && isText(assigned[1]!)) regions.push([start + assigned[0].length, end]);
+      // what is put into a list: inside the call's parentheses
+      const added = new RegExp(String.raw`^\s*(?:\[void\]\s*)?${ADDED_AT}`, 'i').exec(part);
+      if (added && isText(added[1]!)) {
+        const open = start + added[0].length - 1;
+        regions.push([open + 1, closing(m, open)]);
+      }
       start = end + 1;
     }
     for (const c of m.matchAll(CONTENT_PAREN)) {
@@ -308,7 +323,7 @@ function withoutReplacedText(line: string, contentOnly: (name: string) => boolea
    * as a path, given to a command — stops being one, until none changes: so `$c = $c.Insert(…)`, read in its own next
    * value, and `$insert`, used in `$c`'s, are text when `$c` is written, and `$p` given to Get-Content never is.
    */
-  const names = [...new Set([...m.matchAll(/\$(\w+)\s*\+?=(?!=)/g)].map((a) => a[1]!.toLowerCase()))];
+  const names = [...new Set([...m.matchAll(new RegExp(ASSIGNED_AT, 'g')), ...m.matchAll(new RegExp(ADDED_AT, 'gi'))].map((a) => a[1]!.toLowerCase()))];
   // A variable reached by its name (Get-Variable, variable:) cannot be followed: then none is taken for text.
   if (!/\b(?:Get|Set|New)-Variable\b|\bvariable:/i.test(line)) names.forEach((n) => text.add(n));
   for (let round = 0; round < 12; round += 1) {
@@ -316,7 +331,7 @@ function withoutReplacedText(line: string, contentOnly: (name: string) => boolea
     let shrank = false;
     for (const name of [...text]) {
       // `$name`, `${name}`, `$script:name`, and `@name` — splatted into a command, as its parameters
-      const uses = [...line.matchAll(new RegExp(String.raw`[$@]\{?(?:script:|global:|local:|using:|private:)?${name}\b\}?(?!\s*\+?=(?!=))`, 'gi'))].map((u) => u.index!);
+      const uses = [...line.matchAll(new RegExp(String.raw`[$@]\{?(?:script:|global:|local:|using:|private:)?${name}\b\}?(?!${INDEX}\s*\+?=(?!=))`, 'gi'))].map((u) => u.index!);
       const ok = uses.every((at) => {
         // inside a double-quoted text: as text when that whole text is
         const inside = strings.find(([s, e]) => at > s && at < e);
@@ -327,6 +342,8 @@ function withoutReplacedText(line: string, contentOnly: (name: string) => boolea
         return (
           directLead.test(m.slice(0, at)) ||
           new RegExp(String.raw`^\$${name}\s*\|\s*(?:Set-Content|Add-Content|Out-File)\b`, 'i').test(after) ||
+          // a line put into it, as a statement: what is put in is read in its own region
+          new RegExp(String.raw`^\$${name}\.(?:Add|AddRange|Insert|InsertRange)\s*\(`, 'i').test(after) ||
           // only asked about: where something is in it, how long it is, whether it holds something — a number or a yes
           new RegExp(String.raw`^\$${name}\s*(?:\.(?:IndexOf|LastIndexOf|IndexOfAny|Contains|StartsWith|EndsWith|Equals)\s*\(|\.(?:Length|Count)\b|\s-[ci]?(?:not)?(?:match|like|contains|eq|ne)\b)`, 'i').test(after)
         );

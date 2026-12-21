@@ -344,6 +344,16 @@ export function shellNote(inventory: ShellInventory = detectShells(), fallback?:
 export const PWSH_UTF8 =
   'try { $__u = New-Object System.Text.UTF8Encoding $false; [Console]::OutputEncoding = $__u; [Console]::InputEncoding = $__u; $OutputEncoding = $__u; Remove-Variable __u } catch { }; ';
 
+/**
+ * Under Windows PowerShell 5.1, the file commands in UTF-8 (2026-12-21, at work). 5.1 reads a file without a BOM as
+ * Windows-1252: a step that read a UTF-8 file with Get-Content and wrote it back as UTF-8 turned "Тест" into "РўРµСЃС‚",
+ * Add-Content wrote Cyrillic as "?" and `>` wrote UTF-16. PowerShell 7 does all of this in UTF-8 already, so only 5.1 is
+ * told; an `-Encoding` the step gives itself still wins. 5.1's UTF-8 for writing has a BOM: the runner takes it off a file
+ * that had none (`bomRepair.ts`).
+ */
+export const PWSH5_FILES =
+  "if ($PSVersionTable.PSVersion.Major -lt 6) { foreach ($__c in 'Get-Content','Set-Content','Add-Content','Out-File','Select-String','Import-Csv','Export-Csv') { $PSDefaultParameterValues[\"${__c}:Encoding\"] = 'utf8' }; Remove-Variable __c }; ";
+
 export function invocationFor(
   resolved: ResolvedShell,
   command: string,
@@ -356,7 +366,7 @@ export function invocationFor(
       const base = ['-NoProfile', '-NonInteractive'];
       return isScript
         ? { file: resolved.path, args: [...base, '-File', command, ...(scriptArgs ?? [])], windowsVerbatimArguments: false }
-        : { file: resolved.path, args: [...base, '-Command', `${PWSH_UTF8}${command}`], windowsVerbatimArguments: false };
+        : { file: resolved.path, args: [...base, '-Command', `${PWSH_UTF8}${PWSH5_FILES}${command}`], windowsVerbatimArguments: false };
     }
     case 'cmd': {
       // The code page to UTF-8 first, for the same reason as PowerShell's (see `PWSH_UTF8`).
