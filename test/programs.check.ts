@@ -306,5 +306,50 @@ console.log('\n--- a here-string with text on its header line is told what to ch
   check('refused, saying the text starts on the next line', JSON.stringify([/here-string header must end its line/.test(r), /the text starts on the next line/.test(r), /through a variable/.test(r)]), JSON.stringify([true, true, false]));
 }
 
+console.log('\n--- a bash brace list is told for what it is (live run 2026-12-22) ---');
+{
+  /*
+   * `Get-ChildItem …\er-bill-{classification,totals,status}.fixtures.ts` was refused as "classification is not in
+   * execution.allowedPrograms": PowerShell has no brace expansion and cannot parse the line at all, and the chat was sent
+   * after the list. Now it is told that, and how to name the files. Each case is put to PowerShell's own parser too: what
+   * is refused must be what PowerShell cannot read, and what passes must parse.
+   */
+  const ALLOW = RunConfigSchema.parse({ version: 1, sessions: [{ name: 'x', tasks: [{ title: 't', prompt: 'p' }] }] }).execution.allowedPrograms;
+  const refusedLines = [
+    String.raw`Get-ChildItem .\rules-engine\src\tests\api\e2e\fixtures\domain\er-bill-{classification,totals,status}.fixtures.ts | ForEach-Object { Get-Content $_.FullName -TotalCount 5 }`,
+    'Get-Content src/{a,b}.ts',
+    'Remove-Item dist/{x,y}',
+  ];
+  const passingLines = [
+    "Get-ChildItem src -Filter 'er-bill-*.ts'",
+    "@('a.ts', 'b.ts') | ForEach-Object { Get-Content $_ }",
+    'Get-ChildItem | %{$_.Name,$_.Length}',
+    '$h = @{a=1;b=2}; ${x} = 1; $h.Keys',
+    "Select-String -Path src/*.ts -Pattern 'er-bill-{a,b}'",
+    "Write-Output 'src/{a,b}.ts'",
+    '(1, 2).ForEach{$_,1}',
+    "Get-Process | Where-Object {$_.Name -eq 'x'}",
+  ];
+  for (const line of refusedLines) {
+    const r = programRefusal(line, ALLOW, 'powershell') ?? '';
+    check(`refused as a brace list: ${line.slice(0, 70)}`, JSON.stringify([/does not expand/.test(r), /allowedPrograms/.test(r)]), JSON.stringify([true, false]));
+  }
+  for (const line of passingLines) check(`not taken for a brace list: ${line.slice(0, 70)}`, /does not expand/.test(programRefusal(line, ALLOW, 'powershell') ?? ''), false);
+  check('cmd is not PowerShell: left to its own rules', /does not expand/.test(programRefusal('dir src\\{a,b}', ALLOW, 'cmd') ?? ''), false);
+
+  // PowerShell's own parser agrees: the refused lines do not parse, the others do
+  const { execFileSync } = await import('node:child_process');
+  const ps = (() => { try { execFileSync('powershell.exe', ['-NoProfile', '-Command', '1'], { stdio: 'ignore' }); return 'powershell.exe'; } catch { return null; } })();
+  if (ps) {
+    const parses = (line: string): boolean => {
+      const b64 = Buffer.from(line, 'utf16le').toString('base64');
+      const out = execFileSync(ps, ['-NoProfile', '-Command', `$e=$null; $t=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${b64}')); [void][System.Management.Automation.Language.Parser]::ParseInput($t,[ref]$null,[ref]$e); $e.Count`], { encoding: 'utf8' });
+      return out.trim() === '0';
+    };
+    check('PowerShell cannot parse any of the refused lines', JSON.stringify(refusedLines.map(parses)), JSON.stringify(refusedLines.map(() => false)));
+    check('and parses every one that passes', JSON.stringify(passingLines.map(parses)), JSON.stringify(passingLines.map(() => true)));
+  }
+}
+
 console.log('\nwrong:', wrong, '(expect 0)');
 if (wrong > 0) process.exitCode = 1;

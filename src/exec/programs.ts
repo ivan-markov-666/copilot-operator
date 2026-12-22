@@ -151,6 +151,25 @@ const INLINE_CODE: Array<{ what: string; pattern: RegExp }> = [
   { what: 'a nested cmd', pattern: /\bcmd(\.exe)?\s+(\/\S+\s+)*?\/c\b(?!\s+["']?[^\s"'&|<>^]+\.(?:cmd|bat)["']?(?:[ \t]+[^&|<>^\n;'"]*)?\s*(?:$|[;\n]))/i },
 ];
 
+/*
+ * A bash brace list in a word, `er-bill-{classification,totals,status}.fixtures.ts` (live run 2026-12-22): PowerShell has no
+ * such expansion and does not parse the line, and the runner read `classification` as a program not on the list — a
+ * refusal that sent the chat after the wrong thing. Read outside quotes and here-strings; `@{…}`, `${…}` and a script block
+ * after a space are not one.
+ */
+const BRACE_LIST = /[\w.\\/*-](?<!\.(?:ForEach|Where))\{[\w.\\/*-]*(?:,[\w.\\/*-]*)+\}/;
+function braceList(command: string): string | null {
+  const bare = command
+    .replace(/@(['"])[ \t]*\r?\n[\s\S]*?\r?\n[ \t]*\1@/g, ' ')
+    .replace(/'(?:[^']|'')*'|"(?:[^"`]|""|`[\s\S])*"/g, "''");
+  const m = BRACE_LIST.exec(bare);
+  if (!m) return null;
+  // the whole word, for the message
+  const start = bare.lastIndexOf(' ', m.index) + 1;
+  const end = bare.slice(m.index + m[0].length).search(/[\s;|&)]|$/);
+  return bare.slice(start, m.index + m[0].length + end);
+}
+
 /** Shells whose start through `Start-Process` is a nested shell however the arguments are spelled. */
 const SHELLS = new Set(['pwsh', 'powershell', 'cmd', 'wsl', 'bash', 'sh']);
 
@@ -229,6 +248,14 @@ const PROGRAM_STARTED_UNSEEN: Array<{ what: string; pattern: RegExp }> = [
  * reason to weaken the gate for everyone.
  */
 export function programRefusal(command: string, allowedPrograms: string[], shell: string = 'pwsh'): string | null {
+  const braces = shell === 'cmd' ? null : braceList(command);
+  if (braces) {
+    return (
+      `refused: PowerShell does not expand \`${braces}\` into several names, as bash does — it cannot even read the line ` +
+      '("Missing argument in parameter list"). Name each file: `@(\'a.ts\', \'b.ts\') | ForEach-Object { … }`, or ' +
+      '`Get-ChildItem <folder> -Filter \'er-bill-*.ts\'`.'
+    );
+  }
   if (!allowedPrograms || allowedPrograms.length === 0) return null;
   const allowed = new Set(
     allowedPrograms.map((p) => p.trim().toLowerCase().replace(/\.(exe|com|bat|cmd|ps1|msi)$/i, '')).filter(Boolean),

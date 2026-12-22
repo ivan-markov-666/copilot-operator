@@ -407,6 +407,48 @@ function withoutPatternText(line: string): string {
     .replace(PIPED_TEXT, (m: string) => (expands(m) ? m : "''"));
 }
 
+/*
+ * A module's own relative specifier in code the step writes: `from '../common'`, `import('../x')`, `require('../x')`,
+ * `export * from '../x'`, `jest.mock('../x')` (2026-12-22, at work, a third time). It is relative to the file it is written
+ * into, not to the working folder, and no command opens it. Each new way of writing the text — a StringBuilder, a function,
+ * `sc`, a hashtable of edits, a ForEach — was another refusal, because the text written was found form by form; this reads
+ * the specifier itself, wherever it stands. It is taken out only when a file the command names is deep enough for it to stay
+ * in the project from there (`../common` from rules-engine/src/x.ts does; `../../../x` from src/x.ts does not), and never
+ * when the command runs code (`node -e`, a pipe into an interpreter, `iex`): there `require('../x')` is read from the
+ * working folder, and is a path.
+ */
+const MODULE_SPEC = /(\b(?:from|import|require|mock|requireActual|importActual|doMock)\s*\(?\s*)(''|""|`"|'|"|`)((?:\.\.[\\/])*\.\.(?=[\\/'"`])[^'"`\s;)]*)/g;
+const RUNS_CODE = /\b(?:node|deno|bun|tsx|ts-node|npx\s+tsx)(?:\.exe|\.cmd)?\b[^|;\n]*?\s(?:-e|--eval|-p|--print)\b/i;
+
+/** how many folders deep inside its project root a relative path the command names leads: the folder a file is in */
+function namedDepth(command: string, c: Confinement): number {
+  let deepest = 0;
+  const depthOf = (where: string) => {
+    const root = c.roots.filter((r) => isWithin(where, [r])).sort((a, b) => b.length - a.length)[0];
+    if (!root) return 0;
+    return win32.relative(root, where).split(/[\\/]/).filter(Boolean).length;
+  };
+  deepest = depthOf(win32.resolve(c.cwd));
+  for (const t of tokens(command)) {
+    if (!/[\\/]/.test(t) || CLIMBS.test(t) || /^[\\/]|^[a-z][\w+.-]*:\/\//i.test(t)) continue;
+    const where = win32.resolve(c.cwd, t);
+    // a file names the folder it is in; a name with no extension may be a folder itself
+    const folder = /\.[A-Za-z0-9]{1,8}$/.test(t) ? win32.dirname(where) : where;
+    deepest = Math.max(deepest, depthOf(folder));
+  }
+  return deepest;
+}
+
+function withoutModuleSpecifiers(line: string, command: string, c: Confinement): string {
+  if (RUNS_TEXT.test(command) || RUNS_CODE.test(command)) return line;
+  let depth: number | undefined;
+  return line.replace(MODULE_SPEC, (m, lead: string, quote: string, spec: string) => {
+    depth ??= namedDepth(command, c);
+    const levels = spec.split(/[\\/]/).filter((s) => s === '..').length;
+    return levels <= depth ? `${lead}${quote}module` : m;
+  });
+}
+
 /** Every whitespace- or separator-delimited token, quoted content split the same way. */
 function tokens(command: string): string[] {
   const out: string[] = [];
@@ -520,7 +562,7 @@ export function confinementRefusal(command: string, c: Confinement): string | nu
   if (pip) return pip;
 
   // Paths are read from the command line without the text it writes into a file: see `withoutWrittenText`.
-  const line = withoutWrittenText(command);
+  const line = withoutModuleSpecifiers(withoutWrittenText(command), command, c);
   const env = ENV_LOCATION.exec(line);
   if (env) return outside(`\`${env[0]}\` is a location on the machine — the operator's profile or the system — not in the project`, c);
   if (HOME_VAR.test(line) || TILDE.test(line)) {
