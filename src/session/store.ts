@@ -23,7 +23,7 @@ import type {
   ReviewSettings,
   VersionControl,
 } from './model.js';
-import { endingOf, isContinuable, MAX_INSTRUCTION_CHARS, newId, tidyVcsPlan, type TaskNote, type TaskPatch, type TaskSkill } from './model.js';
+import { endingOf, isContinuable, INSTRUCTION_CHARS_CEILING, newId, tidyVcsPlan, type TaskNote, type TaskPatch, type TaskSkill } from './model.js';
 
 /** A task the runner is inside of. It cannot be edited, deleted, or left behind at startup. */
 const ACTIVE_STATUSES: TaskStatus[] = ['running', 'waiting-approval'];
@@ -508,7 +508,7 @@ export class SessionStore {
     const current = (await this.getSession(sessionId))?.tasks.find((x) => x.id === taskId);
     if (!current) throw new Error(`Task ${taskId} does not exist in session ${sessionId}.`);
     const text = instruction?.trim() || undefined;
-    if (text && text.length > MAX_INSTRUCTION_CHARS) throw new Error(`The new prompt is ${text.length} characters; it can be at most ${MAX_INSTRUCTION_CHARS}.`);
+    if (text && text.length > INSTRUCTION_CHARS_CEILING) throw new Error(`The new prompt is ${text.length} characters; it can be at most ${INSTRUCTION_CHARS_CEILING}.`);
     if (!isContinuable(current)) {
       if (current.status === 'failed' || current.status === 'blocked') {
         if (current.stopCode === 'contract-conflict') {
@@ -544,7 +544,7 @@ export class SessionStore {
   async addTaskNote(sessionId: string, taskId: string, text: string): Promise<Task> {
     const note = text.trim();
     if (!note) throw new Error('The note is empty.');
-    if (note.length > MAX_INSTRUCTION_CHARS) throw new Error(`The note is ${note.length} characters; it can be at most ${MAX_INSTRUCTION_CHARS}.`);
+    if (note.length > INSTRUCTION_CHARS_CEILING) throw new Error(`The note is ${note.length} characters; it can be at most ${INSTRUCTION_CHARS_CEILING}.`);
     let result: Task | undefined;
     await this.updateSession(sessionId, (s) => {
       const t = s.tasks.find((x) => x.id === taskId);
@@ -574,7 +574,7 @@ export class SessionStore {
    */
   async acceptTask(sessionId: string, taskId: string, note?: string): Promise<Task> {
     const text = note?.trim() || undefined;
-    if (text && text.length > MAX_INSTRUCTION_CHARS) throw new Error(`The note is ${text.length} characters; it can be at most ${MAX_INSTRUCTION_CHARS}.`);
+    if (text && text.length > INSTRUCTION_CHARS_CEILING) throw new Error(`The note is ${text.length} characters; it can be at most ${INSTRUCTION_CHARS_CEILING}.`);
     let result: Task | undefined;
     await this.updateSession(sessionId, (s) => {
       const t = s.tasks.find((x) => x.id === taskId);

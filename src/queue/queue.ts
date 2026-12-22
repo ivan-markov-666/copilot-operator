@@ -135,7 +135,7 @@ export function checkItems(items: unknown, maxPromptChars: number): { items: Arr
     if (seen.has(id)) return { problem: `Two tasks have the id "${id}".` };
     const prompt = String(x.prompt ?? '').trim();
     if (!prompt) return { problem: `Task ${n} says nothing: write what it is to do.` };
-    if (prompt.length > maxPromptChars) return { problem: `Task ${n} is ${prompt.length} characters; a task can be at most ${maxPromptChars}.` };
+    if (prompt.length > maxPromptChars) return { problem: `Task ${n} is ${prompt.length} characters; a task can be at most ${maxPromptChars} (Settings → "Longest message to the chat as text").` };
     const dependsOn = Array.isArray(x.dependsOn) ? [...new Set(x.dependsOn.map((d) => String(d)))] : [];
     // On earlier tasks only: they run first, so a task never waits for one after it, and never for itself.
     const late = dependsOn.find((d) => !seen.has(d));

@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SessionStore } from '../src/session/store.js';
 import { composeOpening } from '../src/session/compose.js';
-import { canFollowUp, isContinuable, MAX_INSTRUCTION_CHARS } from '../src/session/model.js';
+import { canFollowUp, isContinuable, INSTRUCTION_CHARS_CEILING } from '../src/session/model.js';
 import { canFollowUp as webCanFollowUp, isContinuable as webIsContinuable } from '../web/lib/api.js';
 
 let wrong = 0;
@@ -281,7 +281,7 @@ console.log('\n--- a failed task, carried on with a new prompt ---');
     });
     const without = await store.continueTask(s.id, t.id).then(() => 'queued', (e: Error) => e.message);
     check('without a prompt it is refused, saying a prompt is what carries it on', /carried on with a new prompt/.test(without), true);
-    const tooLong = await store.continueTask(s.id, t.id, null, 'x'.repeat(MAX_INSTRUCTION_CHARS + 1)).then(() => 'queued', (e: Error) => e.message);
+    const tooLong = await store.continueTask(s.id, t.id, null, 'x'.repeat(INSTRUCTION_CHARS_CEILING + 1)).then(() => 'queued', (e: Error) => e.message);
     check('nor with one longer than a message can carry', /at most/.test(tooLong), true);
     const next = await store.continueTask(s.id, t.id, null, '  Read the URL from config/okta.json.  ');
     check('with one: queued as the next attempt, carrying on after the failure', [next.status, next.attempt, next.continuing?.how, next.continuing?.instruction], ['queued', 2, 'failed', 'Read the URL from config/okta.json.']);

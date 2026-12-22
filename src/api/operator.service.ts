@@ -37,7 +37,7 @@ import type {
   TaskRunGroup,
   VersionControl,
 } from '../session/model.js';
-import { isContinuable, parkedOver, MAX_INSTRUCTION_CHARS, newId, withProblemAt, type Acting, type Actor, type HandoffCard, type HandoffOutcome, type KerriganHow, type PlanMode, type RetryChoice, type TaskPlan } from '../session/model.js';
+import { isContinuable, parkedOver, INSTRUCTION_CHARS_CEILING, instructionLimit, tooLongProblem, newId, withProblemAt, type Acting, type Actor, type HandoffCard, type HandoffOutcome, type KerriganHow, type PlanMode, type RetryChoice, type TaskPlan } from '../session/model.js';
 import { handoffOutcomeOf, handoffResultMessage } from '../orchestrator/handoff.js';
 import { runSession, queuedToRun, failedWhileOpening, pickerOptions, type CardHandle, type PlanAnswer, type QuestionAnswer } from '../orchestrator/taskRunner.js';
 import { Hold, WaitsFor } from '../orchestrator/hold.js';
@@ -950,6 +950,8 @@ export class OperatorService {
    */
   async addTaskNote(sessionId: string, taskId: string, text: string): Promise<Task> {
     await this.init();
+    const limit = instructionLimit(await this.settings.load());
+    if (text.trim().length > limit) throw new Error(tooLongProblem('The note', text.trim().length, limit));
     const task = await this.store.addTaskNote(sessionId, taskId, text);
     const running = this.running.has(sessionId) && ['running', 'waiting-approval'].includes(task.status);
     this.bus.publish({ sessionId, taskId, type: 'task-note-added', level: 'info',
@@ -2101,6 +2103,7 @@ export class OperatorService {
       version: botVersion(),
       skills,
       maxIterations: cfg.limits.maxIterations,
+      maxMessageChars: cfg.limits.maxMessageChars,
       maxRunMinutes: cfg.limits.maxRunMinutes,
       autoContinue: cfg.limits.autoContinue ?? 0,
       maxReviewRounds: cfg.limits.maxReviewRounds ?? 2,
@@ -2143,7 +2146,8 @@ export class OperatorService {
     await this.init();
     const text = (input.text ?? '').trim();
     if (!text) throw new Error('The message is empty.');
-    if (text.length > MAX_INSTRUCTION_CHARS) throw new Error(`The message is ${text.length} characters; it can be at most ${MAX_INSTRUCTION_CHARS}.`);
+    const limit = instructionLimit(await this.settings.load());
+    if (text.length > limit) throw new Error(tooLongProblem('The message', text.length, limit));
     let session = input.threadId ? await this.store.getSession(input.threadId) : null;
     if (input.threadId && (!session || session.kind !== 'chat')) throw new Error('That conversation is not there any more. Start a new one.');
     // The skill chosen for this message, as it reads now: the task keeps this copy whatever is edited later.
@@ -2498,7 +2502,7 @@ export class OperatorService {
    */
   async setQueue(items: unknown, seen?: unknown): Promise<Queue> {
     await this.recoverQueue();
-    const checked = checkItems(items, MAX_INSTRUCTION_CHARS);
+    const checked = checkItems(items, instructionLimit(await this.settings.load()));
     if ('problem' in checked) throw new Error(checked.problem);
     const read = seen === undefined ? undefined : checkItems(seen, Number.MAX_SAFE_INTEGER);
     if (read && 'problem' in read) throw new Error(`The list the page had read could not be used: ${read.problem}`);
@@ -3664,7 +3668,8 @@ export class OperatorService {
     if (!w || !w.resolvePlan) return { ok: false, problem: 'That plan is not waiting any more.' };
     const text = (note ?? '').trim();
     if (action === 'revise' && !text) return { ok: false, problem: 'Say what to change in the plan, so the chat knows what the next one must do differently.' };
-    if (text.length > MAX_INSTRUCTION_CHARS) return { ok: false, problem: `The note is ${text.length} characters; it can be at most ${MAX_INSTRUCTION_CHARS}.` };
+    // Held to the ceiling only, the settings not read here: the plan's answer that carries it is held to them, longer going as a file.
+    if (text.length > INSTRUCTION_CHARS_CEILING) return { ok: false, problem: tooLongProblem('The note', text.length, INSTRUCTION_CHARS_CEILING) };
     this.waiting.delete(approvalId);
     if (action === 'stop' && !as) this.stoppedByOperator.add(this.runKey(w.approval.sessionId));
     w.resolvePlan({ decision: action, ...(text ? { note: text } : {}), ...(as ? { by: as.by } : {}) });

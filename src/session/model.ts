@@ -991,8 +991,25 @@ export function canFollowUp(t: Pick<Task, 'status' | 'stopCode'>): boolean {
   return (t.status === 'failed' || t.status === 'blocked') && t.stopCode !== 'contract-conflict';
 }
 
-/** The longest new prompt taken: it goes into one chat message beside the task. */
-export const MAX_INSTRUCTION_CHARS = 20_000;
+/**
+ * The most characters any message, prompt or note of the operator's can have: the highest Settings allow for
+ * `limits.maxMessageChars` (`schema.ts`). The one the operator meets is that setting (`instructionLimit`), held where the
+ * settings are read; this ceiling is what the store holds them to, called without the settings.
+ *
+ * It was 20 000 (2026-10-13), from before a long message went as its beginning with the whole of it attached
+ * (2026-10-22): kept after that, it refused what the bot could send (operator, 2026-12-22: "there is a 20k limit, why").
+ */
+export const INSTRUCTION_CHARS_CEILING = 1_000_000;
+
+/** The longest message the operator can write in the chat, the queue or a note: Settings' "Longest message to the chat as text". */
+export function instructionLimit(cfg: { limits: { maxMessageChars: number } }): number {
+  return Math.min(INSTRUCTION_CHARS_CEILING, cfg.limits.maxMessageChars);
+}
+
+/** What a message over that limit is told: how long it is, the most, and where the most is set. */
+export function tooLongProblem(what: string, length: number, limit: number): string {
+  return `${what} is ${length} characters; it can be at most ${limit} (Settings → "Longest message to the chat as text").`;
+}
 
 /**
  * A limit from the settings that ended an attempt, and its value at the time.

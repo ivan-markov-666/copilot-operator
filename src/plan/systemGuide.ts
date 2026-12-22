@@ -3279,8 +3279,8 @@ export const SYSTEM_GUIDE: readonly GuideScreen[] = [
             kind: 'field',
             en: 'Longest message to the chat as text',
             bg: 'Най-дълго съобщение към чата като текст',
-            doesEn: 'The most characters the bot sends Copilot in one message as text (120000 by default); a longer message goes as its beginning, with the whole of it attached as a text file.',
-            doesBg: 'Най-много знаци, които ботът праща на Copilot в едно съобщение като текст (по подразбиране 120000); по-дълго съобщение отива като начало, а цялото — като прикачен текстов файл.',
+            doesEn: 'The most characters the bot sends Copilot in one message as text (120000 by default); a longer message goes as its beginning, with the whole of it attached as a text file. It is also the longest message the person can write in the chat, a queue task and a note (until 0.1.112 a fixed 20000).',
+            doesBg: 'Най-много знаци, които ботът праща на Copilot в едно съобщение като текст (по подразбиране 120000); по-дълго съобщение отива като начало, а цялото — като прикачен текстов файл. Това е и най-дългото съобщение, което човекът може да напише в чата, задание в опашката и бележка (до 0.1.112 — твърдо 20000).',
           },
           {
             key: 'exec.isolation',

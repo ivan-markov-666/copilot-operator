@@ -809,8 +809,42 @@ console.log('\n--- a message longer than the limit: its beginning as text, the w
     t.truthy('the run\'s record says so', events.some((e) => e.type === 'message-long'), events.map((e) => e.type));
     t.check('and the task went on to its end', (await h.call<{ tasks: Array<{ status: string }> }>('GET', `/sessions/${sent.threadId}`)).tasks[0]?.status, 'done');
     t.check('the chat was never asked for a reply it had no script for', h.chat.problems, []);
+    // The longest message the operator writes is that same setting (operator, 2026-12-22): over it, refused saying where it is set.
+    const over2000 = await h.raw('POST', '/chat', { text: 'y'.repeat(2001), model: 'Think deeper' });
+    t.truthy('a message longer than the setting is refused, naming the setting', over2000.status === 400 && /at most 2000 \(Settings → "Longest message to the chat as text"\)/.test(JSON.stringify(over2000.body)), over2000);
+    const queueOver = await h.raw('PUT', '/queue', { items: [{ id: 'q1', prompt: 'z'.repeat(2001) }] });
+    t.truthy('so is a queue task longer than it', queueOver.status === 400 && /at most 2000/.test(JSON.stringify(queueOver.body)), queueOver);
   } catch (e) {
     t.truthy('the long-message scenario ran without throwing', false, (e as Error).stack ?? String(e));
+  } finally {
+    await hl?.stop();
+  }
+}
+
+/*
+ * No fixed 20 000 (operator, 2026-12-22: "there is a 20k limit, why? can we raise it"): it was from before a long
+ * message went as its beginning with the whole attached. A message of 30 000 is taken, and reaches the chat whole.
+ */
+console.log('\n--- a message of 30 000 characters is taken and reaches the chat whole ---');
+{
+  let hl: Harness | undefined;
+  try {
+    hl = await startHarness({});
+    const h = hl;
+    const body = `Say in one sentence what this folder is. ${'Context line about the folder. '.repeat(1000)}END-OF-MESSAGE`;
+    t.truthy('the message is over the old 20 000', body.length > 30_000, body.length);
+    const sent = await h.call<Sent>('POST', '/chat', { text: body, model: 'Think deeper' });
+    h.chat.script(reply.done('The folder holds a README and nothing else; nothing needed changing for this question.'));
+    await h.call('POST', `/sessions/${sent.threadId}/start`, { mode: 'unattended' });
+    await h.idle();
+    const first = h.chat.sent[0];
+    const whole = first ? first.text + Object.values(first.attached).join('\n') : '';
+    t.truthy('it reached the chat, to its last word', whole.includes('END-OF-MESSAGE'), first?.text.slice(-300));
+    t.check('and the task went on to its end', (await h.call<{ tasks: Array<{ status: string }> }>('GET', `/sessions/${sent.threadId}`)).tasks[0]?.status, 'done');
+    const queued = await h.raw('PUT', '/queue', { items: [{ id: 'q1', prompt: body }] });
+    t.check('a queue task as long is taken too', queued.status, 200);
+  } catch (e) {
+    t.truthy('the 30 000-character scenario ran without throwing', false, (e as Error).stack ?? String(e));
   } finally {
     await hl?.stop();
   }
