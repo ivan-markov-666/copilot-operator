@@ -23,3 +23,14 @@ export function chosenSaid(a: { chosen: string[]; written?: string }): string {
   const n = a.chosen.length;
   return [`choosing ${n === 1 ? 'one' : n} of your answers:`, '', ...a.chosen.map((c) => `- ${c}`), ...(a.written ? ['', 'And wrote:', '', a.written] : [])].join('\n');
 }
+
+/**
+ * Said with an answer no person gave (live run at work, 2026-12-22: a step refused, the chat asked the operator to make
+ * the edit by hand in the IDE, the runner took its recommended answer — "the edit is made" — and the chat, told so, went
+ * on to a `git diff` that showed nothing, and asked again). An answer the runner took as recommended, or Kerrigan gave,
+ * is a decision and never a deed: nobody edited, ran or changed anything for it. Said in so many words, whatever the
+ * answer says, so the chat never takes a choice for a report.
+ */
+export const NOBODY_ACTED =
+  'No person did anything for this answer: nobody edited a file, ran a command or changed a setting by hand — whatever the answer says, it is a choice, not a report that something was done. ' +
+  'What the work needs changed, change with your own steps, and see that it changed with a command (git diff, Get-Content).';

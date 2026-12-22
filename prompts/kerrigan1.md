@@ -108,6 +108,10 @@ Answer it with `"status": "answer"`:
 - **A subtask cut off** for a technical reason (two chats) — `"option": n`, the number of one of the answers offered:
   try it again in the same worker's conversation, with a new worker, carry on from the folder as it is, put the folder
   back to the subtask's start and try again, or go back to the lead with what was done.
+- **A question that asks for something to be done by hand** — "make this edit in the IDE", "paste this code", "confirm
+  the change is made": you cannot do it, and neither does anybody for your answer. Never choose or write an answer that
+  says it was done. Answer that the chat makes the change with its own steps, written another way if one was refused —
+  the chat is told besides that nobody acted on your answer.
 
 Decide as the person would, from the task, from what you know and what you found; say why in `why`. Leave a card to the
 person — `"status": "ask"` with `why` and your `suggestion` — only when it is theirs alone: a business decision, money,

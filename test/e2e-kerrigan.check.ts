@@ -148,6 +148,8 @@ await scenario('the whole of it: she understands, sends, approves the plan, answ
   t.check('and the plan is on record as approved by her', chat.tasks[0]?.plan?.approved?.by, 'kerrigan');
   t.truthy('the question came to her — though Settings agree with what the bot proposes — as "Copy all" gives it, its answers numbered', questionCard.includes('The chat asks you\n\nWhich encoding should result.txt be written in?\n\nthe task does not say') && questionCard.includes('1. UTF-8 (Recommended by the chat)\n2. ASCII') && questionCard.includes('"option", the number of one of the answers offered'), questionCard);
   t.truthy('the chat was told she answered, and what', afterAnswer.startsWith('Kerrigan, who directs this work for the operator, answered your question') && afterAnswer.includes('"UTF-8"'), afterAnswer);
+  // Her answer is a choice, never a deed (2026-12-22): the chat is told nobody did anything for it.
+  t.truthy('and that nobody did anything by hand for her answer', afterAnswer.includes('No person did anything for this answer'), afterAnswer);
   const cards = job.kerrigan!.rounds.filter((r) => r.card).map((r) => [r.card!.kind, r.card!.answer, r.card!.by]);
   t.check('the cards are on her record: what she answered, and that it was her', cards, [['plan', 'approved — Keep the file to the one word.', 'kerrigan'], ['question', 'UTF-8', 'kerrigan']]);
   t.check('no card waits now', (await pending(h, sent.threadId)).length, 0);

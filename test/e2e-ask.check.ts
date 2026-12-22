@@ -200,4 +200,59 @@ await scenario("Settings agree: the lead's question answered as it recommends", 
   t.truthy('the lead got its recommended answer', told.includes('No new line'), told.slice(0, 300));
 });
 
+/*
+ * A choice is never taken for a deed (live run at work, 2026-12-22): a step refused, the chat asked the operator to make
+ * the edit by hand in the IDE, with "I made the edit" first; the runner, agreeing, gave it — and the chat, told "the edit
+ * is made", ran git diff, found nothing, and asked again. An answer no person gave says so, whatever it says itself; the
+ * lead is not told "the operator answers" for one the runner took; one the operator gave is theirs, as it was.
+ */
+const BY_HAND = 'The edit was refused. Please make it by hand in the IDE: add the line to README.md, then confirm.';
+const NOBODY = /No person did anything for this answer: nobody edited a file, ran a command or changed a setting by hand/;
+await scenario('Settings agree: "I made the edit" taken as recommended is told as a choice, nobody having edited anything', { execution: { mode: 'unattended', isolation: 'none-accepted', questions: 'agree' } }, async (h) => {
+  const [s] = await h.importPlan(plan(h, 'ask-by-hand'));
+  let told = '';
+  h.chat.script(
+    reply.ask(BY_HAND, ['I made the edit', 'Skip the README change']),
+    (m) => {
+      told = m.text;
+      return reply.done('The README change was not made by anyone, so it is left out; nothing else needed changing.');
+    },
+  );
+  await h.run(s!.id, 'unattended');
+  t.truthy('the chat is told the runner took its answer — not that anyone made the edit', told.includes('The runner took your recommended answer') && NOBODY.test(told), told.slice(0, 600));
+  t.truthy('and to make the change with its own steps, and see it with a command', /change with your own steps, and see that it changed with a command \(git diff/.test(told), told.slice(0, 600));
+});
+
+await scenario("Settings agree: the lead's question taken as recommended is said to be the runner's, not the operator's", { execution: { mode: 'unattended', isolation: 'none-accepted', questions: 'agree' } }, async (h) => {
+  const sent = await h.call<{ threadId: string }>('POST', '/chat', { text: 'Create result.txt holding the word hello.', model: 'Think deeper', lead: true });
+  let told = '';
+  h.chat.script(
+    reply.lead.ask('Please edit result.txt by hand in the IDE and confirm.', ['I edited it', 'Leave it'], { understanding: 'Goal: result.txt holding hello. Done when it is there and read back.' }),
+    (m) => {
+      told = m.text;
+      return reply.lead.done(undefined, ['result.txt']);
+    },
+  );
+  await h.call('POST', `/sessions/${sent.threadId}/start`, { mode: 'unattended' });
+  await h.idle();
+  t.truthy('the lead is told the runner took it, not that the operator answered', told.includes('took your recommended answer') && !told.includes('The operator answers') && NOBODY.test(told), told.slice(0, 600));
+});
+
+await scenario('the operator answering by hand: theirs, as before — nothing added', { execution: { mode: 'unattended', isolation: 'none-accepted' } }, async (h) => {
+  const [s] = await h.importPlan(plan(h, 'ask-by-hand-operator'));
+  let told = '';
+  h.chat.script(
+    reply.ask(BY_HAND, ['I made the edit', 'Skip it']),
+    (m) => {
+      told = m.text;
+      return reply.done('The operator made the README edit by hand, as they said; read back, it holds the line asked for.');
+    },
+  );
+  await h.call('POST', `/sessions/${s!.id}/start`, { mode: 'confirm' });
+  const card = await waitFor('the question', async () => (await h.call<Card[]>('GET', '/approvals')).find((a) => !!a.question), 60_000);
+  await h.call('POST', `/approvals/${card.id}/answer`, { text: 'I made the edit' });
+  await h.idle();
+  t.truthy('the operator\'s answer goes as theirs, with nothing said against it', told.includes('The operator answered your question') && !NOBODY.test(told), told.slice(0, 400));
+});
+
 t.finish();

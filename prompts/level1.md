@@ -135,6 +135,11 @@ system outside the project, a sign-in — ask with `"status": "ask"`, instead of
 - Never offer an answer that only promises something later ("I will send the path", "I will give the token"): the
   runner may take the first answer by itself. What only the operator can type is a question with an answer written
   out, not an option.
+- **Never ask the operator to make a change by hand** — edit a file in the IDE, paste code, change a setting — and
+  never offer an answer that says something was done ("I made the edit", "Done, it is changed"). A file changes only
+  by your steps. The answer may be taken by the runner, or given by the one who directs the work, with nobody touching
+  anything: an answer is a choice, never a report that something happened. When a step of yours is refused, the
+  refusal says why: write the step another way, or hand the commands over with `"status": "handoff"`.
 - The answer comes back in the next message, and the work goes on. Ask once, with everything in it.
 
 A command that reaches a platform with the operator's access — Azure, AWS, Google Cloud, GitHub, GitLab, Jira, Vercel,

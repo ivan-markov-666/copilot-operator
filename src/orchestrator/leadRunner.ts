@@ -34,7 +34,7 @@ import { operatorNotesSection, whyItStopped } from '../session/compose.js';
 import { describeDeviations } from '../protocol/replySchema.js';
 import { leadFormatErrorMessage, parseLeadReply, UNDERSTANDING_FIRST, type Subtask } from '../protocol/leadSchema.js';
 import { describePlan, planFrom } from './planMode.js';
-import { chosenSaid } from './chosenAnswers.js';
+import { chosenSaid, NOBODY_ACTED } from './chosenAnswers.js';
 import { closeLedger, describeLedger, nextLedger } from './leadLedger.js';
 import { classifySubtaskEnd, describeAttempts, FAILURE_WORDS, retryMessage, retryPlan, sanitizedReason, sideEffectsOf, stepFacts, stepsOf, type RetryMode, type StepFacts } from './subtaskRetry.js';
 import { ACTOR_WORDS, applySessionModel, enterSessionConversation, holdsWhilePaused, limitsMessageLength, redactsMessages, runTask, Sink, speakFor, staysOnItsChat, StoppedSend, type RunDeps, type TaskOutcome } from './taskRunner.js';
@@ -213,11 +213,13 @@ export function leadPlanRevise(comment: string, version: number, byKerrigan = fa
 }
 
 /** The operator's answer to the lead's question. */
-export function operatorAnswerMessage(answer: string, left: number, many?: { chosen: string[]; written?: string }, byKerrigan = false): string {
+export function operatorAnswerMessage(answer: string, left: number, many?: { chosen: string[]; written?: string }, by: boolean | 'kerrigan' | 'runner' = false): string {
   // A question of several answers (2026-11-02): the ones chosen, one a line, and what was written besides.
-  const who = byKerrigan ? 'Kerrigan, who directs this work for the operator,' : 'The operator';
-  const said = many ? [`${who} answered your question, ` + chosenSaid(many)] : [`${who} answers your question:`, '', answer.trim()];
-  return [...said, '', `Go on in the lead's format. Subtasks left: ${left}.`].join('\n');
+  const from = by === true ? 'kerrigan' : by || 'operator';
+  // Taken by the runner as recommended (2026-12-22), not "the operator answers": nobody did.
+  const who = from === 'kerrigan' ? 'Kerrigan, who directs this work for the operator,' : from === 'runner' ? 'The runner, Settings agreeing with what you propose,' : 'The operator';
+  const said = many ? [`${who} answered your question, ` + chosenSaid(many)] : [`${who} ${from === 'runner' ? 'took your recommended answer' : 'answers your question'}:`, '', answer.trim()];
+  return [...said, ...(from === 'operator' ? [] : ['', NOBODY_ACTED]), '', `Go on in the lead's format. Subtasks left: ${left}.`].join('\n');
 }
 
 /** Nobody can answer the lead's question (a run with no page to ask on). */
@@ -999,7 +1001,7 @@ export async function runLeadTask(transport: ChatTransport, session: Session, ta
             await saveLead();
             sink.event('question-agreed', { round: round.n, question: r.question, answer: agreed },
               `the lead asked: ${r.question} — answered as it recommends (Settings agree with what the bot proposes): ${agreed}`);
-            markdown = await tell(operatorAnswerMessage(agreed, Math.max(0, limit() - lead.subtasks)));
+            markdown = await tell(operatorAnswerMessage(agreed, Math.max(0, limit() - lead.subtasks), undefined, 'runner'));
             break;
           }
           if (!deps.askQuestion) {

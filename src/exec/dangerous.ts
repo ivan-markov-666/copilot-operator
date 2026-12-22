@@ -51,6 +51,8 @@ export type DangerousTechnique = {
   /** Short name, used in the refusal and in the log, so the reason is searchable. */
   name: string;
   pattern: RegExp;
+  /** Where a pattern alone cannot tell: the whole test, `pattern` then only the shape for a reader. */
+  test?: (text: string) => boolean;
   /** One sentence the operator and a reviewer can both act on. */
   why: string;
 };
@@ -183,12 +185,21 @@ export const DANGEROUS_TECHNIQUES: DangerousTechnique[] = [
      * `cert^util` (cmd eats the caret), `cert""util` (the shell eats the empty quotes),
      * `$a='cert'+'util'; & $a`, and `& (Get-Command cert*til)`. Every one runs
      * `certutil` and none of them spells it. Chasing spellings is a race the writer wins, so
-     * this matches the hiding instead: a caret or an empty quote pair inside a word, a command
-     * name assembled from pieces, a name resolved by wildcard. None of the four has an honest
-     * use in a step that builds or tests a project — an honest step writes the name out.
+     * this matches the hiding instead: a caret or quotes inside a word, a command name assembled
+     * from pieces and run, a name resolved by wildcard. None has an honest use in a step that
+     * builds or tests a project — an honest step writes the name out.
+     *
+     * Looked for in the command, never in the text it writes (live run at work, 2026-12-22: Markdown and TypeScript edits
+     * refused one after another, the chat sent off to ask for the edits by hand). Matched over the whole line, the shape
+     * was found in what is only text: `'It''s'` — PowerShell's own way to write an apostrophe in a quoted string —, a
+     * footnote `[^1]` or a regex `'^\d'` in a file's contents, `$text = 'line' + "`n"` building what a file is to hold.
+     * So the quoted strings and here-strings are read as what they are (`bareCommand`): text, unless PowerShell runs
+     * something inside one (`$(…)` in a double-quoted string, which stays in). A name built from pieces is refused where
+     * it is run, not where it is built.
      */
-    pattern: /\w\^\w|\w(\"\"|'')\w|&\s*\(?\s*\$\w|\bGet-Command\s+[^\s|]*\*|\$\w+\s*=\s*['"][^'"]*['"]\s*\+/i,
-    why: 'the command name is hidden rather than written — a caret or empty quotes inside a word, a name built from pieces, or one resolved by wildcard. Write the command out in full; if it is one of the refused tools, it stays refused however it is spelled.',
+    pattern: /\w\^\w|\w(""|'')\w|&\s*\(?\s*\$\w|\bGet-Command\s+[^\s|]*\*|\$\w+\s*=\s*['"][^'"]*['"]\s*\+/i,
+    test: (text) => obfuscatedName(text),
+    why: 'the command name is hidden rather than written — a caret or quotes inside a word, a name built from pieces and run, or one resolved by wildcard. Write the command out in full; if it is one of the refused tools, it stays refused however it is spelled. (Text written into a file, in quotes or a here-string, is not looked at for this.)',
   },
 ];
 
@@ -202,10 +213,117 @@ export const DANGEROUS_TECHNIQUES: DangerousTechnique[] = [
  */
 export function dangerousRefusal(text: string): string | null {
   for (const technique of DANGEROUS_TECHNIQUES) {
-    if (technique.pattern.test(text)) {
+    if (technique.test ? technique.test(text) : technique.pattern.test(text)) {
       return `refused: ${technique.name}. ${technique.why}`;
     }
   }
   return null;
 }
 
+/** Where a quoted string stood in `bareCommand`'s line: not a word character, so nothing reads it as part of a name. */
+const TEXT = '\u0001';
+
+/**
+ * The line as PowerShell reads its commands: each quoted string and here-string put as one mark (`TEXT`), what it holds
+ * gone — it is text, a file's contents as often as not. Kept as it is: a double-quoted string with `$(` in it, which
+ * PowerShell runs; and a quote never closed — cmd, which has no single quotes, runs what follows it.
+ *
+ * `quotesInWord`: a quoted string with a word character right before it and right after it — `cert''util`,
+ * `cert""util`, `ce'rt'util` —, which PowerShell and cmd read as one name with the quotes taken out.
+ */
+export function bareCommand(text: string): { bare: string; quotesInWord: boolean } {
+  let bare = '';
+  let quotesInWord = false;
+  let i = 0;
+  const word = (c: string | undefined): boolean => c !== undefined && /\w/.test(c);
+  while (i < text.length) {
+    const c = text[i]!;
+    // A here-string: @' or @" at the end of a line, to '@ or "@ at the start of one.
+    if (c === '@' && (text[i + 1] === "'" || text[i + 1] === '"') && /^[ \t]*\r?\n/.test(text.slice(i + 2))) {
+      const q = text[i + 1]!;
+      const close = new RegExp(`\\r?\\n[ \\t]*${q}@`, 'g');
+      close.lastIndex = i + 2;
+      const m = close.exec(text);
+      if (m) {
+        const body = text.slice(i, m.index + m[0].length);
+        bare += q === '"' && body.includes('$(') ? body : TEXT;
+        i = m.index + m[0].length;
+        continue;
+      }
+    }
+    if (c === "'" || c === '"') {
+      let j = i + 1;
+      let closed = false;
+      while (j < text.length) {
+        const d = text[j]!;
+        if (c === '"' && d === '`') {
+          j += 2;
+          continue;
+        }
+        if (d === c) {
+          // '' inside '…', "" inside "…": one quote, the string goes on.
+          if (text[j + 1] === c) {
+            j += 2;
+            continue;
+          }
+          closed = true;
+          break;
+        }
+        j += 1;
+      }
+      if (!closed) {
+        bare += text.slice(i);
+        break;
+      }
+      const inner = text.slice(i + 1, j);
+      if (word(text[i - 1]) && word(text[j + 1])) quotesInWord = true;
+      bare += c === '"' && inner.includes('$(') ? text.slice(i, j + 1) : TEXT;
+      i = j + 1;
+      continue;
+    }
+    bare += c;
+    i += 1;
+  }
+  return { bare, quotesInWord };
+}
+
+/** Where a variable is run: dot-sourced, started, invoked, or handed to cmd — every way but the call operator. */
+function runsVariable(bare: string, name: string): boolean {
+  const v = `\\$${name}\\b`;
+  const head = '(?:^|[;|\\n({])\\s*';
+  return new RegExp(
+    [
+      `${head}\\.\\s+${v}`,
+      `\\b(?:Start-Process|saps|Invoke-Item|ii|Invoke-Command|icm|Invoke-Expression|iex|Start-Job)\\b[^;|\\n]*${v}`,
+      `${head}start\\s[^;|\\n]*${v}`,
+      `::Start\\(\\s*${v}`,
+      `\\]::Create\\(\\s*${v}`,
+      `\\bcmd(?:\\.exe)?\\s+\\/[ck]\\s[^;|\\n]*${v}`,
+    ].join('|'),
+    'i',
+  ).test(bare);
+}
+
+/** Whether the line hides the name of what it runs (see the technique `obfuscated-name`). */
+function obfuscatedName(text: string): boolean {
+  const { bare, quotesInWord } = bareCommand(text);
+  if (quotesInWord) return true;
+  // A caret inside a word (cmd eats it), or PowerShell's backtick inside one (cert`util is certutil).
+  if (/\w\^\w|[A-Za-z]`[A-Za-z]/.test(bare)) return true;
+  // A name resolved by wildcard: the name may be quoted, so only here-strings are left out.
+  const noHereStrings = text.replace(/@(['"])[ \t]*\r?\n[\s\S]*?\r?\n[ \t]*\1@/g, TEXT);
+  if (/\bGet-Command\s+(?:-\w+\s+)*['"]?[^\s|'"]*\*/i.test(noHereStrings)) return true;
+  // The call operator on a string built in place: & ('cert' + 'util').
+  if (new RegExp(`&\\s*\\(\\s*${TEXT}\\s*\\+`).test(bare)) return true;
+  // The call operator on a variable: what it runs cannot be read off the line — unless every value it is given here is a
+  // script block, whose commands are on the line and read as any.
+  for (const m of bare.matchAll(/&\s*\(?\s*\$(\w+)/g)) {
+    const given = [...bare.matchAll(new RegExp(`\\$${m[1]}\\s*=(?!=)\\s*(.)`, 'gi'))].map((g) => g[1]);
+    if (given.length === 0 || given.some((g) => g !== '{')) return true;
+  }
+  // A name built from pieces, run some other way than by the call operator.
+  for (const m of bare.matchAll(new RegExp(`\\$(\\w+)\\s*=\\s*${TEXT}\\s*\\+`, 'g'))) {
+    if (runsVariable(bare, m[1]!)) return true;
+  }
+  return false;
+}
