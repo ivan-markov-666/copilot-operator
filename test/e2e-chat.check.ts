@@ -811,7 +811,7 @@ console.log('\n--- a message longer than the limit: its beginning as text, the w
     t.check('the chat was never asked for a reply it had no script for', h.chat.problems, []);
     // The longest message the operator writes is that same setting (operator, 2026-12-22): over it, refused saying where it is set.
     const over2000 = await h.raw('POST', '/chat', { text: 'y'.repeat(2001), model: 'Think deeper' });
-    t.truthy('a message longer than the setting is refused, naming the setting', over2000.status === 400 && /at most 2000 \(Settings → "Longest message to the chat as text"\)/.test(JSON.stringify(over2000.body)), over2000);
+    t.truthy('a message longer than the setting is refused, naming the setting', over2000.status === 400 && /at most 2000 \(Settings → "Longest message to the chat as text"\)/.test(String((over2000.body as { message?: string }).message)), over2000);
     const queueOver = await h.raw('PUT', '/queue', { items: [{ id: 'q1', prompt: 'z'.repeat(2001) }] });
     t.truthy('so is a queue task longer than it', queueOver.status === 400 && /at most 2000/.test(JSON.stringify(queueOver.body)), queueOver);
   } catch (e) {
@@ -837,9 +837,8 @@ console.log('\n--- a message of 30 000 characters is taken and reaches the chat 
     h.chat.script(reply.done('The folder holds a README and nothing else; nothing needed changing for this question.'));
     await h.call('POST', `/sessions/${sent.threadId}/start`, { mode: 'unattended' });
     await h.idle();
-    const first = h.chat.sent[0];
-    const whole = first ? first.text + Object.values(first.attached).join('\n') : '';
-    t.truthy('it reached the chat, to its last word', whole.includes('END-OF-MESSAGE'), first?.text.slice(-300));
+    const whole = h.chat.sent.map((m) => m.text + Object.values(m.attached).join('\n')).join('\n');
+    t.truthy('it reached the chat, to its last word', whole.includes(body), h.chat.sent.map((m) => m.text.length));
     t.check('and the task went on to its end', (await h.call<{ tasks: Array<{ status: string }> }>('GET', `/sessions/${sent.threadId}`)).tasks[0]?.status, 'done');
     const queued = await h.raw('PUT', '/queue', { items: [{ id: 'q1', prompt: body }] });
     t.check('a queue task as long is taken too', queued.status, 200);

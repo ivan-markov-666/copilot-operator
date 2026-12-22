@@ -35,7 +35,7 @@ t.check('and says so', (checkItems([{ id: 'a', prompt: 'x', dependsOn: ['b'] }, 
 t.check('a task says something, and not too much', [
   (checkItems([{ id: 'a', prompt: '  ' }], 1000) as { problem: string }).problem,
   (checkItems([{ id: 'a', prompt: 'x'.repeat(11) }], 10) as { problem: string }).problem,
-], ['Task 1 says nothing: write what it is to do.', 'Task 1 is 11 characters; a task can be at most 10.']);
+], ['Task 1 says nothing: write what it is to do.', 'Task 1 is 11 characters; a task can be at most 10 (Settings → "Longest message to the chat as text").']);
 t.check('what is not said is the default: the folder as it is, reviewed, Settings\' model', (checkItems([{ id: 'a', prompt: 'x' }], 1000) as { items: unknown[] }).items, [{ id: 'a', prompt: 'x', model: '', dependsOn: [], branch: 'folder', review: true }]);
 // A name, two chats with the worker's model, the review's model (operator, 2026-10-24).
 t.check('two chats: the worker\'s model kept, no review of its own (the lead judges), whatever is sent', (checkItems([{ id: 'a', name: ' Report ', prompt: 'x', lead: true, workerModel: 'W', review: true, reviewModel: 'R' }], 1000) as { items: unknown[] }).items, [
