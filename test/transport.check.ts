@@ -1301,6 +1301,9 @@ try {
       ["the operator's own, the text in a span now", save('<button type="button" aria-busy="false" data-count="Save"><span>Save</span></button>'), { renameSave: MINE }],
       ["the operator's own, no aria-busy now", save('<button type="submit" data-count="Save">Save</button>'), { renameSave: MINE }],
       ['a Save called something else, the one button that is not Cancel', save('<button data-count="Save">Apply</button> <button aria-label="Close">x</button>'), { renameSave: MINE }],
+      // Work, 2026-12-22: the operator's Save is an XPath by the whole text; a text split in pieces the CSS default misses.
+      ['a Save whose text is split in pieces, beside another button: by the XPath', save('<button type="button" data-count="Save">Sa<span>ve</span></button> <button data-count="Later">Try later</button>'), {}],
+      ['the same, the one in Settings finding nothing', save('<button type="button" data-count="Save"><span>Sa</span><span>ve</span></button> <button data-count="Later">Try later</button>'), { renameSave: '#no-such-save' }],
       ["the menu's Rename replaced by one that finds nothing", (h) => h, { renameItem: '#no-such-rename' }],
       ['the field replaced by one that finds nothing', (h) => h.replace('id="new-session-name"', 'id="another-id" type="text"'), {}],
     ];

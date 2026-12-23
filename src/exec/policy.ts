@@ -16,6 +16,7 @@ import type { Step } from '../protocol/replySchema.js';
 import { effectiveShell, type Shell } from './shells.js';
 import { dangerousRefusal } from './dangerous.js';
 import { findShellExecuteTrap } from './shellExecuteTrap.js';
+import { batchArgumentRefusal } from './batchArguments.js';
 import { inlineCodeRefusal, programRefusal, startProcessTargets } from './programs.js';
 import { unattendedIsolationRefusal, type IsolationClaim } from './isolation.js';
 import { confinementRefusal, type Confinement } from './confinement.js';
@@ -380,6 +381,9 @@ export function commandRefusal(
   if (writes) return writes;
   const trap = findShellExecuteTrap(command, shell, env);
   if (trap) return trap;
+  // A batch file's arguments read again by cmd.exe (work, 2026-12-22): see `batchArguments.ts`.
+  const batch = batchArgumentRefusal(command, shell, confinement?.cwd, env);
+  if (batch) return batch;
   /*
    * The scripts this line runs, read from disk and put through the same gate as the line. Only
    * where the command's folder is known: that is every path that runs a command for a task.
@@ -393,7 +397,8 @@ export function commandRefusal(
       confinementRefusal(text, confinement) ??
       programRefusal(text, allowedPrograms) ??
       // Inside a script nothing is put to the operator command by command: one that cannot be read as reading is refused.
-      readOnlyUnaskedRefusal(text, undefined, readOnlyPrograms),
+      readOnlyUnaskedRefusal(text, undefined, readOnlyPrograms) ??
+      batchArgumentRefusal(text, 'pwsh', confinement.cwd, env),
     );
   }
   return null;

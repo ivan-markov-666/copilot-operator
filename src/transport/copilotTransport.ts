@@ -33,6 +33,7 @@ import {
   ModelPicking,
   pageQuery,
   playwrightSelector,
+  RENAME_SAVE_XPATH,
   Rename,
   resolveChatLocators,
   resolvePickerLocators,
@@ -278,6 +279,23 @@ function containsModel(text: string, name: string): boolean {
   const t = ` ${normModel(text)} `;
   const n = normModel(name);
   return n.length > 0 && t.includes(` ${n} `);
+}
+
+/**
+ * The name of a row that opens the chat's own models, not a provider's; null for a provider's row. On the live page of
+ * 2026-12-23 Auto, Quick response and Think deeper moved from the main menu into one of their own, opened by a row
+ * called as the first of them ("Auto", `gptSubMenuModelTrigger-AutoGroup`). Told by its id, "<one of its models>Group";
+ * with no id, by the second line it shares with its model of the same name — a description, where a provider's row has
+ * its vendor. Read as a provider, it put the three under "AutoGroup".
+ */
+function ownModelsName(group: MenuRow, children: MenuRow[]): string | null {
+  const suffix = /-([A-Za-z0-9]+)$/.exec(group.testId)?.[1];
+  if (suffix) {
+    const called = /^(.+)Group$/.exec(suffix)?.[1];
+    return children.find((c) => sameModel(c.name.replace(/\s+/g, ''), called))?.name ?? null;
+  }
+  const twin = children.find((c) => sameModel(c.name, group.name));
+  return twin && vendorOf(group) && vendorOf(twin) === vendorOf(group) ? group.name : null;
 }
 
 function groupLabel(group: MenuRow, children: MenuRow[]): string {
@@ -1995,7 +2013,7 @@ Current URL: ${url}`);
 
   /**
    * The rename dialog's Save, or null. The one in the same dialog as the field, by its locator in force; else by the
-   * default; else the dialog's one button that is neither Cancel nor a close. Only then one elsewhere on the page that
+   * default; else by RENAME_SAVE_XPATH; else the dialog's one button that is neither Cancel nor a close. Only then one elsewhere on the page that
    * the locator in force finds (a dialog the bot does not know as one).
    */
   private async renameSaveOf(input: Locator): Promise<Locator | null> {
@@ -2005,13 +2023,22 @@ Current URL: ${url}`);
     const inBox = (l: Locator): Locator => l.and(box.locator('*')).first();
     const first = boxed ? inBox(set) : set.first();
     if (await first.waitFor({ state: 'visible', timeout: 3_000 }).then(() => true, () => false)) return first;
-    if (!boxed) return null;
     const around = (by: string): void => this.emit('locator-worked-around', { key: 'renameSave', locator: this.chatLocators.renameSave, by });
+    const byXPath = (l: Locator): Locator => (boxed ? inBox(l) : l.first());
+    const xpath = byXPath(this.p.locator(`xpath=${RENAME_SAVE_XPATH}`).filter({ visible: true }));
+    const tryXPath = async (): Promise<Locator | null> => {
+      if (pageQuery(this.chatLocators.renameSave).text.trim() === RENAME_SAVE_XPATH || (await xpath.count().catch(() => 0)) === 0) return null;
+      around(RENAME_SAVE_XPATH);
+      return xpath;
+    };
+    if (!boxed) return tryXPath();
     const byDefault = inBox(this.p.locator(playwrightSelector(DefaultChatLocators.renameSave)).filter({ visible: true }));
     if (this.chatLocators.renameSave !== DefaultChatLocators.renameSave && (await byDefault.count().catch(() => 0)) > 0) {
       around(DefaultChatLocators.renameSave);
       return byDefault;
     }
+    const xp = await tryXPath();
+    if (xp) return xp;
     const buttons = box.locator('button, [role="button"], input[type="submit"]').filter({ visible: true });
     const others: number[] = [];
     const n = await buttons.count().catch(() => 0);
@@ -2212,9 +2239,11 @@ Current URL: ${url}`);
     for (const group of groups) {
       const where = { testId: group.testId || undefined, index: group.index, name: group.name, ...(vendorOf(group) ? { vendor: vendorOf(group) } : {}) };
       const children = await this.readSubmenu(button, where);
-      const name = groupLabel(group, children);
+      // The chat's own models are listed as when they were in the main menu, with no provider; where they are is kept.
+      const own = ownModelsName(group, children);
+      const name = own ?? groupLabel(group, children);
       for (const child of children) {
-        options.push({ ...strip(child), group: name, groupRaw: group.raw, locator: { role: child.role, index: child.index, group: { ...where, name } } });
+        options.push({ ...strip(child), ...(own ? {} : { group: name, groupRaw: group.raw }), locator: { role: child.role, index: child.index, group: { ...where, name } } });
       }
     }
 
@@ -2613,11 +2642,13 @@ Current URL: ${url}`);
      * there, wait two seconds and look again; once it is there, wait two seconds more, then press it.
      * Each look and each pause is in the record with its time, so the pauses can be seen.
      */
-    const waitThenFind = async (label: string, find: () => Promise<Locator | null>): Promise<Locator | null> => {
+    const waitThenFind = async (label: string, find: () => Promise<Locator | null>, notThere?: () => Promise<boolean>): Promise<Locator | null> => {
       const deadline = Date.now() + appear;
       let looks = 1;
       let el = await find();
       while (!el && Date.now() < deadline) {
+        // Looked for twice, and the page is not slow but without it: the rest of the wait would change nothing.
+        if (looks > 1 && notThere && (await notThere())) break;
         this.emit('model-step', { step: 'not there yet, waiting', what: label, look: looks, waitMs: poll });
         await this.hold(poll);
         looks += 1;
@@ -2706,7 +2737,17 @@ Current URL: ${url}`);
         await keepFailure();
         return { problem: `"${target.model}" did not appear after opening "${target.group.name}" every way (the locator for a model in a provider's menu: ${target.locator}); the menu is kept as models-select-failed.html/.png` };
       }
-      const row = await waitThenFind(`"${target.model}"`, () => this.rowBy(target.locator, name, 0));
+      /*
+       * Of the main menu, by a list read before the page moved it (2026-12-23): the row found by its text may now be one
+       * that opens a menu ("Auto"), which chooses nothing; and one not among the rows shown is not waited for.
+       */
+      const chooses = async (el: Locator | null): Promise<Locator | null> =>
+        el && !/^(menu|true)$/.test((await el.getAttribute('aria-haspopup', { timeout: 1_000 }).catch(() => null)) ?? '') ? el : null;
+      const moved = async (): Promise<boolean> => {
+        const top = this.topRows(await this.readMenuRows().catch(() => []));
+        return top.some((r) => r.opensSubmenu) && !top.some((r) => !r.opensSubmenu && sameModel(r.name, target.model));
+      };
+      const row = await waitThenFind(`"${target.model}"`, async () => chooses(await this.rowBy(target.locator, name, 0)), moved);
       if (!row) {
         await keepFailure();
         await templateMissed(this.topRows(await this.readMenuRows().catch(() => [])));

@@ -33,7 +33,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
-import { chromium, type Browser, type BrowserContext, type Locator, type Page, type Response as PwResponse } from 'playwright';
+import { chromium, type Browser, type BrowserContext, type Locator, type Page, type Route, type Response as PwResponse } from 'playwright';
 import { startHarness, waitFor, Tally, type Harness, type SessionView } from './support/harness.js';
 import { reply } from './support/fakeChat.js';
 import { setTransportFactory, type ChatTransport } from '../src/transport/chatTransport.js';
@@ -4153,7 +4153,37 @@ try {
     const task = (await ended()).tasks[0];
     t.check('reviewed and passed', [task?.status, task?.review?.verdict], ['done', 'pass']);
     t.truthy("and the review was put on the model chosen here, not Settings' one", h.chat.modelRequests.includes('GPT 5.6 Think deeper'), { asked: h.chat.modelRequests });
+    /*
+     * A read of the conversation begun before the choice and answered after it (2026-12-23, on a busy machine): it holds
+     * the old model, and must not put it back in the box. Held here on purpose; then what the box says is watched.
+     */
+    await waitFor('the box to be free again after the work', async () => await pick.isEnabled(), 15_000);
+    let held = 0;
+    let letGo = (): void => undefined;
+    const chosenNow = new Promise<void>((r) => { letGo = r; });
+    const oldRead = async (route: Route): Promise<void> => {
+      if (route.request().method() !== 'GET' || held > 0) return route.continue();
+      held += 1;
+      const response = await route.fetch();
+      await chosenNow;
+      await route.fulfill({ response });
+    };
+    await page.route(`**/sessions/${thread}`, oldRead);
+    await waitFor('a read of the conversation under way', async () => held > 0, 15_000);
+    await page.waitForTimeout(300);
+    const written = page.waitForResponse((r) => r.request().method() !== 'GET' && r.url().endsWith(`/sessions/${thread}`), { timeout: 20_000 });
     await pick.selectOption('');
+    await written;
+    // After the read the choice itself makes, so nothing newer covers it for the seconds until the next poll.
+    await page.waitForTimeout(600);
+    letGo();
+    const said = new Set<string>();
+    for (let i = 0; i < 20; i += 1) {
+      said.add(await pick.inputValue());
+      await page.waitForTimeout(50);
+    }
+    await page.unroute(`**/sessions/${thread}`, oldRead);
+    t.check('a read begun before the choice, answered after it: the old model never back in the box', [...said], ['']);
     await waitFor("the conversation to follow Settings' again", async () => (await h.call<Rev>('GET', `/sessions/${thread}`)).review?.model === '', 10_000).catch(() => undefined);
     const after = await h.call<Rev>('GET', `/sessions/${thread}`);
     t.check("Settings' one chosen again on the open conversation: its own is cleared", [after.review?.model, after.reviewModelSource ?? null, await pick.inputValue()], ['', null, '']);

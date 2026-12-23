@@ -556,6 +556,14 @@ program itself, `Start-Process node -ArgumentList 'dist/main.js'`. Inline, `npx 
 runs fine: there the script runs in your shell. Thirteen review steps in one day started a
 server this way and then reported "connection refused" against work that was fine.
 
+A `.cmd` or `.bat` — `node_modules\.bin\playwright.cmd`, `npm.cmd`, any batch file — is run by
+cmd.exe, which reads its arguments **a second time**, whatever your PowerShell quotes were. In an
+argument with no space, `|` and `&` start another command, `>` writes a file, `^` is dropped,
+`%NAME%` is replaced. `--grep-invert '@load|@schema-gate'` to `playwright.cmd` ran `schema-gate`
+as a command, and Playwright, never given the `--output` after it, wiped its test-results folder.
+The runner refuses such a step. Call the program without cmd.exe: node and the script the `.cmd`
+starts, `& node '.\node_modules\@playwright\test\cli.js' test --grep-invert '@load|@schema-gate'`.
+
 `Start-Process` on `npx`, `npm` or `cmd.exe` returns the **wrapper's** PID. `Stop-Process` on
 it leaves the real server — a `node.exe` child — running and listening. Three tasks in a row,
 and their reviewers, found the port "still busy" for this reason. Stop the tree

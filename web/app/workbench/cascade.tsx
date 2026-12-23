@@ -193,13 +193,37 @@ export function Cascade({ workspace, composeAsk, showThread, onOpenFile, onChang
    */
   const shownThread = useRef(threadId);
   shownThread.current = threadId;
+  /*
+   * A choice made here is shown before it is written, so a read of the conversation that began before it was written
+   * holds the old one: coming back late, it put the old model in the box again until the next read (2026-12-23, seen
+   * on a busy machine). Such an answer is dropped, and so is one older than the answer shown; the change reads again.
+   */
+  const reads = useRef({ asked: 0, shown: 0, changedId: '', changes: 0, writing: 0 });
+  const changing = async (id: string, write: () => Promise<unknown>) => {
+    const r = reads.current;
+    r.changedId = id;
+    r.changes += 1;
+    r.writing += 1;
+    try {
+      await write();
+    } finally {
+      r.changes += 1;
+      r.writing -= 1;
+    }
+  };
   const readSession = useCallback(() => {
     const id = shownThread.current;
     if (!id) return Promise.resolve(setSession(null));
+    const r = reads.current;
+    const asked = (r.asked += 1);
+    const changes = r.changes;
     return api
       .session(id)
       .then((s) => {
-        if (shownThread.current === id) setSession(s.kind === 'chat' ? s : null);
+        if (shownThread.current !== id || asked < r.shown) return;
+        if (r.changedId === id && (r.writing > 0 || r.changes !== changes)) return;
+        r.shown = asked;
+        setSession(s.kind === 'chat' ? s : null);
       })
       .catch((e: unknown) => {
         // Only a conversation the API no longer has is forgotten. A read that failed on the way — the bot
@@ -477,7 +501,7 @@ export function Cascade({ workspace, composeAsk, showThread, onOpenFile, onChang
       };
     });
     try {
-      await api.updateSession(session.id, patch);
+      await changing(session.id, () => api.updateSession(session.id, patch));
     } catch (e) {
       setSaid((e as Error).message);
     } finally {
@@ -621,7 +645,7 @@ export function Cascade({ workspace, composeAsk, showThread, onOpenFile, onChang
     const on = !session.paused;
     setSession((s) => (s ? { ...s, paused: on } : s));
     try {
-      await (on ? api.pause(session.id) : api.resume(session.id));
+      await changing(session.id, () => (on ? api.pause(session.id) : api.resume(session.id)));
     } catch (e) {
       setSaid((e as Error).message);
     } finally {

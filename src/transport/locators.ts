@@ -279,6 +279,13 @@ export const CHAT_ID = '{$chat_id}';
 export const FILE_NAME = '{$file_name}';
 export const FILE_STEM = '{$file_stem}';
 
+/**
+ * The rename dialog's Save as the work page needed it by hand (operator's Settings, 2026-12-22): a button whose whole
+ * text, spaces put together, is "Save" — also when the text is split across pieces ("Sa<span>ve</span>"), which the
+ * CSS default misses. Tried in the dialog after the locator in force and the default, before the dialog's other buttons.
+ */
+export const RENAME_SAVE_XPATH = "//button[@type='button' and normalize-space(.)='Save'][1]";
+
 export const DefaultChatLocators: ChatLocators = {
   composer: '#m365-chat-editor-target-element, [data-test-id="chat-input-wrapper"] [role="textbox"][contenteditable="true"]',
   send: '[data-test-id="chat-input-wrapper"] >> role=button[name="Send"]',
