@@ -33,3 +33,4 @@ for (const [cmd, shouldFlag] of cases) {
   console.log(`${ok ? 'ok  ' : 'WRONG'}  flagged=${String(found).padEnd(5)} ${cmd.slice(0, 58)}`);
 }
 console.log(bad === 0 ? '\nall cases correct' : `\n${bad} case(s) wrong`);
+process.exit(bad === 0 ? 0 : 1);

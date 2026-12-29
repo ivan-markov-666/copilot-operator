@@ -12,6 +12,7 @@
  * suggestion that would wipe a folder. Real isolation is a separate account or a sandbox,
  * which the README recommends.
  */
+import { withGitPathsOnly } from './commandText.js';
 import type { Step } from '../protocol/replySchema.js';
 import { effectiveShell, type Shell } from './shells.js';
 import { dangerousRefusal } from './dangerous.js';
@@ -19,7 +20,7 @@ import { findShellExecuteTrap } from './shellExecuteTrap.js';
 import { batchArgumentRefusal } from './batchArguments.js';
 import { inlineCodeRefusal, programRefusal, startProcessTargets } from './programs.js';
 import { unattendedIsolationRefusal, type IsolationClaim } from './isolation.js';
-import { confinementRefusal, type Confinement } from './confinement.js';
+import { confinementRefusal, type Confinement, withoutFileContents } from './confinement.js';
 import { botSelfRefusal, networkFetchReason, networkFetchRefusal } from './network.js';
 import { ownScriptRefusal, scratchScriptRefusal, scriptFileRefusal, type ScriptRun } from './scriptFiles.js';
 import type { ScriptRules, WrittenScriptsChoice } from './scriptKinds.js';
@@ -287,6 +288,35 @@ function gitConfigWrites(command: string): boolean {
   return false;
 }
 
+/** Code — JavaScript, TypeScript, Python — that writes, moves or deletes something in `.git`, wherever it stands in the line. */
+const CODE_WRITES_GIT =
+  /\b(?:(?:writeFile|appendFile|createWriteStream|rm|rmdir|unlink|rename|copyFile|cp|mkdir|chmod|symlink|link|outputFile|write_text|rmtree|remove|copytree|move)(?:Sync)?|open(?:Sync)?(?=\s*\([^\n]*,\s*['"`][wa]))\s*\((?:[^()\n]|\((?:[^()\n]|\([^()\n]*\))*\))*?(?:\b(?:join|resolve|Path)\([^()\n]*?)?['"`\\/]\.git(?=['"`\\/])/i;
+
+/** Quoted text, or several with commas between, bare or in one pair of parentheses. */
+const TEXT_LIST = String.raw`(?:'(?:[^']|'')*'|"[^"$]*")(?:\s*,\s*(?:'(?:[^']|'')*'|"[^"$]*"))*`;
+const TEXT_OPERAND = String.raw`(?:@?\(\s*${TEXT_LIST}\s*\)|${TEXT_LIST})`;
+/** What leaves things out: `-ne`, `-notlike`, `-notin`, `-Exclude`, and `-not (… -match …)`. */
+const LEFT_OUT = [
+  new RegExp(String.raw`(-[ci]?(?:ne|not(?:like|match|in|contains))\s+|-Exclude\s+)${TEXT_OPERAND}`, 'gi'),
+  new RegExp(String.raw`((?:-not|!)\s*\(\s*[^()'"]*-[ci]?(?:eq|like|match|in|contains)\s+)${TEXT_OPERAND}`, 'gi'),
+  new RegExp(String.raw`((?:-not\s*|!)\$[\w.]+\.(?:Contains|StartsWith|EndsWith)\(\s*)${TEXT_OPERAND}`, 'gi'),
+];
+
+/**
+ * The line as far as `.git` goes: without the contents of the files it writes, without what it leaves out by name, and
+ * with no text but paths in that folder. A list kept in a variable and used only to leave out is left out with it.
+ */
+function gitPathsIn(command: string): string {
+  let line = withoutFileContents(command);
+  for (const m of [...line.matchAll(new RegExp(String.raw`\$(\w+)\s*=\s*${TEXT_OPERAND}`, 'g'))]) {
+    const uses = [...line.matchAll(new RegExp(String.raw`\$${m[1]}\b`, 'gi'))].length - 1;
+    const out = [...line.matchAll(new RegExp(String.raw`(?:-[ci]?notin\s+|-Exclude\s+)\$${m[1]}\b|\$${m[1]}\s+-[ci]?notcontains\b`, 'gi'))].length;
+    if (uses > 0 && uses === out) line = line.replace(m[0], () => `$${m[1]} = ''`);
+  }
+  for (const re of LEFT_OUT) line = line.replace(re, (_m, lead: string) => `${lead}''`);
+  return withGitPathsOnly(line);
+}
+
 /**
  * A step that reaches into the repository's own machinery: a path inside `.git`, or a git setting
  * written to stay. Built in, like `dangerous.ts`, because the operator's deny list is editable and
@@ -300,16 +330,22 @@ function gitConfigWrites(command: string): boolean {
  * step from setting them up in the first place. Reading history through git is unaffected — the
  * contract already tells the chat to use git commands, never the folder.
  */
-export function repositoryInternalsRefusal(command: string): string | null {
+export function repositoryInternalsRefusal(command: string, shell: Shell | 'sh' = 'pwsh'): string | null {
   /*
    * A path inside `.git`, and since the audit of 2026-10-27 the folder itself in a line that goes into it or writes:
    * `Set-Location .git; Add-Content config …` and `Add-Content (Join-Path .git config) …` reached the config with no
    * `.git\` in the line. A line that only names it (`Where-Object Name -ne '.git'`) is left alone.
+   *
+   * And so is text that names it (2026-12-29, at work): a file's contents, a list in the code being written, a filter that
+   * leaves it out — see `gitPathsIn`. cmd and bash quote differently, and are read whole. Code being written that itself
+   * writes there (`writeFileSync('.git/hooks/…')`) is still refused: the program that runs it is not read later.
    */
+  const line = shell === 'cmd' || shell === 'sh' ? command : gitPathsIn(command);
   const intoGitDir =
-    /(^|[\s'"=(\\/,;])\.git[\\/]/i.test(command) ||
-    (/(^|[\s'"=(\\/,;])\.git(?=$|[\s'"),;|])/i.test(command) &&
-      /\b(Set-Location|sl|cd|chdir|pushd|Push-Location|Join-Path|Set-Content|Add-Content|Out-File|New-Item|Copy-Item|Move-Item|Remove-Item|Rename-Item|Tee-Object|sc|ac|ni|cp|copy|mv|move|rm|del|ren)\b|>/i.test(command));
+    CODE_WRITES_GIT.test(command) ||
+    /(^|[\s'"=(\\/,;])\.git[\\/]/i.test(line) ||
+    (/(^|[\s'"=(\\/,;])\.git(?=$|[\s'"),;|])/i.test(line) &&
+      /\b(Set-Location|sl|cd|chdir|pushd|Push-Location|Join-Path|Set-Content|Add-Content|Out-File|New-Item|Copy-Item|Move-Item|Remove-Item|Rename-Item|Tee-Object|sc|ac|ni|cp|copy|mv|move|rm|del|ren)\b|>/i.test(line));
   /*
    * A git setting written: every `git config` that is not plainly a read (audit, 2026-10-27). The form that wanted a
    * bare key and a value let `git config "filter.x.clean" "node fmt.js"`, `--type=bool`, `-z`, `git.exe config` and
@@ -327,7 +363,8 @@ export function repositoryInternalsRefusal(command: string): string | null {
   return (
     "refused: this reaches into the repository's own machinery (the .git folder, or a git setting written to stay). " +
     'The runner owns the repository and runs git itself; hooks and settings placed there would run as the runner. ' +
-    'Read history with git commands (git log, git show, git diff) and leave .git alone.'
+    'Read history with git commands (git log, git show, git diff) and leave .git alone. ' +
+    "To leave the folder out of something, say so where it is left out: -Exclude '.git', or Where-Object { $_.Name -ne '.git' }."
   );
 }
 
@@ -360,7 +397,7 @@ export function commandRefusal(
   // Before the operator's list: no configuration makes it right for a step to drive the bot.
   const self = botSelfRefusal(command);
   if (self) return self;
-  const internals = repositoryInternalsRefusal(command);
+  const internals = repositoryInternalsRefusal(command, shell);
   if (internals) return internals;
   const hit = denyPatternRefusal(command, shell, denyPatterns);
   if (hit) return hit;
@@ -477,7 +514,7 @@ export function writtenScriptScreen(cfg: Pick<PolicyConfig, 'denyPatterns' | 'al
     }
     if (run.kind === 'sh') {
       const deny = denyPatternRefusal(text, 'pwsh', cfg.denyPatterns);
-      return dangerousRefusal(text) ?? botSelfRefusal(text) ?? repositoryInternalsRefusal(text) ?? (deny ? `refused: ${deny}` : null) ?? confinementRefusal(text, confinement);
+      return dangerousRefusal(text) ?? botSelfRefusal(text) ?? repositoryInternalsRefusal(text, 'sh') ?? (deny ? `refused: ${deny}` : null) ?? confinementRefusal(text, confinement);
     }
     return null;
   };

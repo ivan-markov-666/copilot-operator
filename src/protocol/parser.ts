@@ -6,6 +6,7 @@
  * virtualized and interleave line numbers with the code, and a reply has already been
  * observed coming back from `innerText` with a chunk of valid JSON simply missing.
  */
+import { powershellCode } from '../exec/commandText.js';
 import { ReplySchema, type Reply, type Step } from './replySchema.js';
 import { ReviewSchema, type Review } from './reviewSchema.js';
 
@@ -378,7 +379,9 @@ export function findLikelyDamage(command: string): string | null {
   // A method call whose type literal has been eaten: `{:Round(`, `= :Round(`, `+ ::Round(`.
   // `]` and `$name` before the colons are the intact forms, `[math]::Round` and `$m::Round`,
   // so they must not match.
-  const eaten = /(^|[^\w.$:\]]):{1,2}[A-Za-z_]\w*\s*\(/.exec(command);
+  // Nor `):name(`: nothing in PowerShell puts a type right after a closing parenthesis.
+  // Looked for in the PowerShell alone (2026-12-29): `a?b():blocked('x')` and `:not(.a)` in a file's text are not it.
+  const eaten = /(^|[^\w.$:\])]):{1,2}[A-Za-z_]\w*\s*\(/.exec(powershellCode(command));
   if (eaten) {
     return (
       `"${eaten[0].trim()}" looks like a .NET static call whose type was lost in transit: ` +

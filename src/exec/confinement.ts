@@ -171,6 +171,11 @@ const RUNS_TEXT = /\b(?:Invoke-Expression|iex|Invoke-Command|ScriptBlock\]?::Cre
  * later is read when it is run (see `scriptFiles.ts`).
  */
 function withoutWrittenText(command: string): string {
+  return RUNS_TEXT.test(command) ? command : withoutPatternText(withoutFileContents(command));
+}
+
+/** The same, with what the line compares or searches for still in it: `-eq '.git'` may choose what is then removed. */
+export function withoutFileContents(command: string): string {
   if (RUNS_TEXT.test(command)) return command;
   let line = command.replace(HERE_STRING, ' ').replace(CONTENT_ARGUMENT, (_m, lead: string) => `${lead}''`);
   /*
@@ -201,7 +206,7 @@ function withoutWrittenText(command: string): string {
     const name = m[1]!;
     if (contentOnly(name)) line = line.replace(m[0], () => `$${name} = ''`);
   }
-  return withoutPatternText(withoutReplacedText(line, contentOnly));
+  return withoutReplacedText(line, contentOnly);
 }
 
 /** A pipe into what writes its input into a file. */

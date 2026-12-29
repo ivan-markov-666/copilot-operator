@@ -28,6 +28,7 @@
  * An empty `allowedPrograms` turns the gate off, so a machine can opt out and nothing that ran
  * before this existed starts failing on an upgrade.
  */
+import { ownFunctions } from './commandText.js';
 import { extname } from 'node:path';
 
 import { scanCommandHeads } from './commandHeads.js';
@@ -296,8 +297,9 @@ export function programRefusal(command: string, allowedPrograms: string[], shell
       'execution.allowedPrograms may start. Name the program literally.'
     );
   }
-  // What `Start-Process` is asked to start is a program this line starts, as much as a head is.
-  for (const head of [...scan.heads, ...startProcessTargets(command)]) {
+  // What `Start-Process` is asked to start is a program this line starts, as much as a head is; a function of its own is not.
+  const own = shell === 'cmd' ? new Set<string>() : ownFunctions(command);
+  for (const head of [...scan.heads.filter((h) => !own.has(h.toLowerCase())), ...startProcessTargets(command)]) {
     const program = externalProgram(head);
     if (program && !allowed.has(program)) {
       return (
