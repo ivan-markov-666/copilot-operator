@@ -586,6 +586,7 @@ Refused, whatever the task says:
 |---|---|
 | a path outside the project: `C:\Windows\…`, `C:\Users\…`, `\\server\share`, `..` that climbs out | a path inside the project |
 | the operator's profile or the system by name: `~`, `$HOME`, `$env:USERPROFILE`, `$env:APPDATA`, `$env:TEMP`, `%TEMP%`… | the runner's scratch folder in the project, `.\.cop-tmp` |
+| the machine's Temp for a program's own temporary files (`os.tmpdir()`) | nothing: a program you start has a Temp already. To keep its files in the project, in the same step: `$t = "$PWD\.cop-tmp\run"; [void](New-Item -ItemType Directory -Force $t); $env:TEMP = $t; $env:TMP = $t; <the program>` |
 | the registry, and the other non-file drives (`HKLM:`, `HKCU:`, `Cert:`) | nothing: the project does not live there |
 | managing the computer: services, the network and firewall, local users, the clock, Windows features, disks, machine-wide modules | nothing: say in `notes` what the machine would need |
 | installing outside the project: `npm install -g`, `dotnet tool install -g`, `cargo install`, `go install`, `pip install` into the machine's Python | install into the project: `npm install -D <pkg>` and `npx`; a local tool manifest; a `.venv` (`python -m venv .venv`, then `.venv\Scripts\python -m pip install <pkg>`) |

@@ -37,6 +37,7 @@
  * that is the operating system's to give — a separate Windows account whose file permissions reach
  * the project folders and nothing of the operator's — and the README says how.
  */
+import { withoutOwnTemp } from './ownTemp.js';
 import { existsSync } from 'node:fs';
 import { win32 } from 'node:path';
 
@@ -568,7 +569,7 @@ export function confinementRefusal(command: string, c: Confinement): string | nu
 
   // Paths are read from the command line without the text it writes into a file: see `withoutWrittenText`.
   const line = withoutModuleSpecifiers(withoutWrittenText(command), command, c);
-  const env = ENV_LOCATION.exec(line);
+  const env = ENV_LOCATION.exec(withoutOwnTemp(line));
   if (env) return outside(`\`${env[0]}\` is a location on the machine — the operator's profile or the system — not in the project`, c);
   if (HOME_VAR.test(line) || TILDE.test(line)) {
     return outside('`~` and `$HOME` are the operator\'s profile, not the project', c);
