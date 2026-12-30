@@ -41,7 +41,7 @@ import { isContinuable, parkedOver, INSTRUCTION_CHARS_CEILING, instructionLimit,
 import { handoffOutcomeOf, handoffResultMessage } from '../orchestrator/handoff.js';
 import { runSession, queuedToRun, failedWhileOpening, pickerOptions, type CardHandle, type PlanAnswer, type QuestionAnswer } from '../orchestrator/taskRunner.js';
 import { Hold, WaitsFor } from '../orchestrator/hold.js';
-import { chosenAnswer, chosenSaid } from '../orchestrator/chosenAnswers.js';
+import { ANSWER_MOVES_NOTHING, chosenAnswer, chosenSaid } from '../orchestrator/chosenAnswers.js';
 import { exportFileName, exportMachine, writeAttemptRecord } from '../session/exports.js';
 import { suggestRunName } from '../session/runName.js';
 import { buildStory, type Story } from '../session/story.js';
@@ -3113,8 +3113,8 @@ export class OperatorService {
       note = handed
         ? handoffResultMessage(handed, handoffOutcomeOf(a.outcome, a.ran), a.answer)
         : a.chosen
-          ? `${asked}The operator answered your question, ${chosenSaid({ chosen: a.chosen, ...(a.written ? { written: a.written } : {}) })}`
-          : `${asked}The operator answers: ${a.answer}${run ? `\n\nThat answer carries a command: send \`${run}\` as your next step.` : ''}`;
+          ? `${asked}The operator answered your question, ${chosenSaid({ chosen: a.chosen, ...(a.written ? { written: a.written } : {}) })}\n\n${ANSWER_MOVES_NOTHING}`
+          : `${asked}The operator answers: ${a.answer}${run ? `\n\nThat answer carries a command: send \`${run}\` as your next step.` : `\n\n${ANSWER_MOVES_NOTHING}`}`;
     } else if (a.kind === 'retry' && p.approval.retry) {
       const r = p.approval.retry;
       const worker = await this.store.getSession(p.approval.sessionId);

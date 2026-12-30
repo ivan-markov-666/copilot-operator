@@ -34,7 +34,7 @@ import { operatorNotesSection, whyItStopped } from '../session/compose.js';
 import { describeDeviations } from '../protocol/replySchema.js';
 import { leadFormatErrorMessage, parseLeadReply, UNDERSTANDING_FIRST, type Subtask } from '../protocol/leadSchema.js';
 import { describePlan, planFrom } from './planMode.js';
-import { chosenSaid, NOBODY_ACTED } from './chosenAnswers.js';
+import { ANSWER_MOVES_NOTHING, chosenSaid, NOBODY_ACTED } from './chosenAnswers.js';
 import { closeLedger, describeLedger, nextLedger } from './leadLedger.js';
 import { classifySubtaskEnd, describeAttempts, FAILURE_WORDS, retryMessage, retryPlan, sanitizedReason, sideEffectsOf, stepFacts, stepsOf, type RetryMode, type StepFacts } from './subtaskRetry.js';
 import { ACTOR_WORDS, applySessionModel, enterSessionConversation, holdsWhilePaused, limitsMessageLength, redactsMessages, runTask, Sink, speakFor, staysOnItsChat, StoppedSend, type RunDeps, type TaskOutcome } from './taskRunner.js';
@@ -219,7 +219,7 @@ export function operatorAnswerMessage(answer: string, left: number, many?: { cho
   // Taken by the runner as recommended (2026-12-22), not "the operator answers": nobody did.
   const who = from === 'kerrigan' ? 'Kerrigan, who directs this work for the operator,' : from === 'runner' ? 'The runner, Settings agreeing with what you propose,' : 'The operator';
   const said = many ? [`${who} answered your question, ` + chosenSaid(many)] : [`${who} ${from === 'runner' ? 'took your recommended answer' : 'answers your question'}:`, '', answer.trim()];
-  return [...said, ...(from === 'operator' ? [] : ['', NOBODY_ACTED]), '', `Go on in the lead's format. Subtasks left: ${left}.`].join('\n');
+  return [...said, ...(from === 'operator' ? [] : ['', NOBODY_ACTED]), '', `Go on in the lead's format. Subtasks left: ${left}.`, ...(from === 'operator' ? ['', ANSWER_MOVES_NOTHING] : [])].join('\n');
 }
 
 /** Nobody can answer the lead's question (a run with no page to ask on). */

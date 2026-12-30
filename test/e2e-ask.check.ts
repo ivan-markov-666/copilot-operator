@@ -20,7 +20,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseReply } from '../src/protocol/parser.js';
 import { parseLeadReply } from '../src/protocol/leadSchema.js';
-import { chosenAnswer, chosenSaid } from '../src/orchestrator/chosenAnswers.js';
+import { ANSWER_MOVES_NOTHING, chosenAnswer, chosenSaid } from '../src/orchestrator/chosenAnswers.js';
 import { parkedAnswerFrom } from '../src/queue/queue.js';
 import type { PendingApproval } from '../src/session/model.js';
 import { startHarness, waitFor, Tally, type Harness } from './support/harness.js';
@@ -252,6 +252,7 @@ await scenario('the operator answering by hand: theirs, as before — nothing ad
   const card = await waitFor('the question', async () => (await h.call<Card[]>('GET', '/approvals')).find((a) => !!a.question), 60_000);
   await h.call('POST', `/approvals/${card.id}/answer`, { text: 'I made the edit' });
   await h.idle();
+  t.truthy('and that choosing it moved nothing in the runner (a worktree "switched to" by an answer, 2026-12-30)', told.includes(ANSWER_MOVES_NOTHING), told.slice(0, 600));
   t.truthy('the operator\'s answer goes as theirs, with nothing said against it', told.includes('The operator answered your question') && !NOBODY.test(told), told.slice(0, 400));
 });
 

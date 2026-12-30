@@ -34,3 +34,12 @@ export function chosenSaid(a: { chosen: string[]; written?: string }): string {
 export const NOBODY_ACTED =
   'No person did anything for this answer: nobody edited a file, ran a command or changed a setting by hand — whatever the answer says, it is a choice, not a report that something was done. ' +
   'What the work needs changed, change with your own steps, and see that it changed with a command (git diff, Get-Content).';
+
+/**
+ * Said with an answer the operator gave (work, 2026-12-30: refused a second worktree of the repository, the chat offered
+ * "switch to it", the operator chose that, and the chat took the choice for the switch — every command still ran in the
+ * first folder). The operator may well have done something by hand, so only what is certain is said: choosing moves nothing.
+ */
+export const ANSWER_MOVES_NOTHING =
+  "The answer itself changed nothing in the runner: its settings, the project folders your commands may reach and the folder they run in are as they were. " +
+  'Only the operator changes those, in Settings, and a change of folders holds from their next message.';

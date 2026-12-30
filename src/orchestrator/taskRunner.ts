@@ -45,7 +45,7 @@ import { describeStep, checkAccessRefusal, checkCommandRefusal, commandRefusal, 
 import { networkFetchReason } from '../exec/network.js';
 import { npmHooksNote } from '../exec/npmScripts.js';
 import { handoffCard, handoffOutcomeOf, handoffResultMessage, HANDOFF_NOBODY, MAX_SHELL_ENDING_RETURNS, shellEndingLines, shellEndingMessage } from './handoff.js';
-import { chosenSaid, NOBODY_ACTED } from './chosenAnswers.js';
+import { ANSWER_MOVES_NOTHING, chosenSaid, NOBODY_ACTED } from './chosenAnswers.js';
 import { gitConfigMessage, watchGitConfig } from '../vcs/gitConfigGuard.js';
 import { scriptsNote } from '../exec/scriptKinds.js';
 import { HANDOFF_AS_STEPS, MAX_HANDOFF_RETURNS, rulesNote } from '../config/runRules.js';
@@ -3536,10 +3536,11 @@ export async function runTask(
           );
         } else {
           const nobody = agree || byKerrigan ? `${NOBODY_ACTED}\n\n` : '';
+          const still = nobody ? '' : `\n\n${ANSWER_MOVES_NOTHING}`;
           const message = many
-            ? `${byKerrigan ? 'Kerrigan, who directs this work for the operator, answered your question' : 'The operator answered your question'} ("${question}"), ${chosenSaid(many)}\n\n${nobody}Go on with the work from here, in the same format.`
+            ? `${byKerrigan ? 'Kerrigan, who directs this work for the operator, answered your question' : 'The operator answered your question'} ("${question}"), ${chosenSaid(many)}\n\n${nobody}Go on with the work from here, in the same format.${still}`
             : `${agree ? 'The runner took your recommended answer' : byKerrigan ? 'Kerrigan, who directs this work for the operator, answered your question' : 'The operator answered your question'} ("${question}"): "${answer}".\n\n` +
-              `${nobody}Go on with the work from here, in the same format.`;
+              `${nobody}Go on with the work from here, in the same format.${still}`;
           await record('ANSWER', message);
           await pacer.throttleSend();
           const before = await transport.sendAndConfirm(message);

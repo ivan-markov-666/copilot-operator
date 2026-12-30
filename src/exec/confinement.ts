@@ -541,8 +541,9 @@ function outside(what: string, c: Confinement): string {
   return (
     `refused: ${what} — this runner works only inside the project folders (${c.roots.join(', ')}), and ` +
     'nothing outside them is the task\'s business. Use a path inside the project. If the task genuinely ' +
-    'needs something from elsewhere on the machine, say so in `notes` and end `blocked`: that is for the ' +
-    'operator to arrange, not for a step to reach for.'
+    'needs something from elsewhere on the machine — another worktree of this repository is elsewhere too — say so in ' +
+    '`notes` and end `blocked`, naming the folder: the operator adds it in Settings → Projects, or opens it as the chat\'s ' +
+    'folder, and sends the task again. No answer to a question of yours does that, so do not offer it as one.'
   );
 }
 

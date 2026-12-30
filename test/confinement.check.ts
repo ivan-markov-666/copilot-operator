@@ -395,5 +395,19 @@ console.log('\n--- an import written with [regex]::Replace, into a list of lines
   }
 }
 
+{
+  console.log('\n--- another worktree of the same repository (2026-12-30, at work) ---');
+  const one = String.raw`C:\Projects\shop.tests`;
+  const two = String.raw`C:\Projects\shop.tests-erp`;
+  const at = (cwd: string, registered: string[], cmd: string) => confinementRefusal(cmd, { roots: sessionRoots(cwd, registered), cwd });
+  const read = `git -C ${two} status`;
+  const refusal = at(one, [one], read) ?? '';
+  check('not in Settings: refused', refusal.startsWith('refused'), true);
+  check('…and the refusal says who allows it, where, and that an answer does not', /Settings → Projects/.test(refusal) && /worktree/.test(refusal) && /No answer to a question of yours/.test(refusal), true);
+  check('both in Settings: reached from the first', at(one, [one, two], read), null);
+  check('and the first from the second', at(two, [one, two], `Get-Content ${one}\\package.json`), null);
+  check('opened as the folder: its own files', at(two, [two], `Get-ChildItem ${two}\\src`), null);
+}
+
 console.log('\nwrong:', wrong, '(expect 0)');
 if (wrong > 0) process.exitCode = 1;
