@@ -255,6 +255,7 @@ function ApprovalCard({ approval, sessionName, onDecided }: { approval: Approval
       </div>
       <pre style={{ margin: '8px 0' }}>{approval.description}</pre>
       {approval.platform && <p className="reason small">{t('approval.platform', { platform: approval.platform })}</p>}
+      {approval.folders && <p className="reason small">{t('approval.folders', { folders: approval.folders.join(', ') })}</p>}
       {approval.readOnly && <p className="reason small">{t('approval.readOnly')}</p>}
       {approval.network && <p className="reason small">{t('approval.network')}</p>}
       {(approval.scripts?.length ?? 0) > 0 && <WrittenScripts scripts={approval.scripts!} />}
@@ -265,9 +266,9 @@ function ApprovalCard({ approval, sessionName, onDecided }: { approval: Approval
       )}
       <div className="row">
         <button className="primary" {...mark('run')} onClick={() => void decide('run')}>
-          {t('approval.run')}
+          {t(approval.folders ? 'approval.folderRun' : 'approval.run')}
         </button>
-        {!approval.network && !approval.platform && !approval.runAllOff && (
+        {!approval.network && !approval.platform && !approval.folders && !approval.runAllOff && (
           <button {...mark('run-all')} onClick={() => void decide('run-all')} title={t('approval.runAllWhy')}>
             {t('approval.runAll')}
           </button>

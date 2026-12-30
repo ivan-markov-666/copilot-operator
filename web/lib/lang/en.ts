@@ -700,6 +700,8 @@ export const en = {
   'exec.networkFetchWhy':
     'What happens, in a run with nobody watching, when Copilot writes a command that downloads something from the internet — Invoke-WebRequest, curl, wget and the like. A later step could run what was downloaded without anyone having read it, so this is the one thing such a run still stops for.\n\nWait for me on the approval screen: the default. The run pauses until you allow or refuse the command.\n\nRefuse it and tell the chat why: the command is not run; Copilot is told why and what to do instead (use the project\'s package manager, or write the file with a step). The run never waits.\n\nRun it without asking: the download runs. Choose it only on a machine where that is acceptable; every task records the choice.\n\nnpm, dotnet, pip and git are never held. When you approve commands one by one, you see every command anyway, whatever is chosen here.',
   'approval.platform': 'This command reaches {platform} with your access, so it is asked about in every run — one without asking too. To let its program run without a card, choose “Run without asking” for it in Settings, under “Programs the bot may start”.',
+  'approval.folders': 'This command goes into {folders}, a repository outside the project folders. Allowing it adds it to Settings → Projects: this chat and those in your other projects may then read and change files there. “Go back to before this message” does not undo changes in it.',
+  'approval.folderRun': 'Allow the folder and run',
   'exec.questions': 'Questions from the bot',
   'exec.questionsAsk': 'Ask me',
   'exec.questionsAgree': 'Agree with what the bot proposes',

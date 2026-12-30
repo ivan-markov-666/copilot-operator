@@ -97,6 +97,7 @@ function stepCopy(t: Translate, a: Approval, title: string): string {
     title,
     fenced(a.description),
     a.platform ? t('approval.platform', { platform: a.platform }) : '',
+    a.folders ? t('approval.folders', { folders: a.folders.join(', ') }) : '',
     a.readOnly ? t('approval.readOnly') : '',
     a.network ? t('approval.network') : '',
     (a.scripts?.length ?? 0) > 0 ? t('approval.scripts') : '',

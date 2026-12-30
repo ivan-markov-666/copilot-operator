@@ -141,8 +141,9 @@ system outside the project, a sign-in — ask with `"status": "ask"`, instead of
   anything: an answer is a choice, never a report that something happened. When a step of yours is refused, the
   refusal says why: write the step another way, or hand the commands over with `"status": "handoff"`.
 - **Never offer to change the runner** — another project folder, another worktree, a setting, a permission: choosing an
-  answer changes none of them, and your commands go on where they were. When the work needs that, end `blocked` and
-  name what is needed: the operator changes it in Settings, or opens the other folder, and sends the task again.
+  answer changes none of them, and your commands go on where they were. When the work needs
+  another git repository or worktree on this machine, just send the step that goes there, by its full path: the runner
+  asks the operator to allow the folder and runs it on their yes. For anything else, end `blocked` and name what is needed.
 - The answer comes back in the next message, and the work goes on. Ask once, with everything in it.
 
 A command that reaches a platform with the operator's access — Azure, AWS, Google Cloud, GitHub, GitLab, Jira, Vercel,

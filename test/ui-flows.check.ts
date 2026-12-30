@@ -2402,6 +2402,36 @@ try {
   });
 
   /*
+   * A second worktree allowed from the conversation (operator, 2026-12-30): the card names the folder and says what
+   * allowing it does, has no "run the rest", and its button allows it: the step runs and Settings have the folder.
+   */
+  await scenario('another repository: allowed on its card in the chat, and among the projects after it', { execution: { mode: 'unattended', isolation: 'none-accepted' } }, async (h, page, url) => {
+    // The profile is elsewhere for this one: the harness works in its AppData, which is never offered.
+    const profile = process.env.USERPROFILE;
+    process.env.USERPROFILE = join(h.repo, 'nobody');
+    try {
+      const tree = `${h.repo}-erp`;
+      h.git('worktree', 'add', '-q', '-b', 'erp', tree);
+      const { threadId } = await h.call<{ threadId: string }>('POST', '/chat', { text: 'Write note.txt in the second worktree.', model: 'Think deeper' });
+      h.chat.script(reply.steps(`Set-Content -Path '${join(tree, 'note.txt')}' -Value 'hello' -Encoding ascii`), reply.done('note.txt was written in the second worktree, which the operator allowed for this work.'));
+      await h.call('POST', `/sessions/${threadId}/start`, { mode: 'unattended' });
+      await page.goto(url('/'));
+      await page.locator('#cs-thread').waitFor();
+      await page.evaluate((id) => localStorage.setItem('cop.chat.thread', id), threadId);
+      await page.reload();
+      const card = page.locator('.cs-ask').filter({ has: page.locator('[data-folders]') });
+      await card.waitFor({ timeout: 30_000 });
+      t.check('the card: the folder and what allowing it does; no "run the rest"', [await card.locator('[data-folders]').textContent(), await card.getByRole('button', { name: en['chat.askRunAll']!, exact: true }).count(), await card.getByRole('button', { name: en['chat.askRun']!, exact: true }).count()], [en['approval.folders']!.replace('{folders}', tree), 0, 0]);
+      await card.getByRole('button', { name: en['approval.folderRun']!, exact: true }).click();
+      await page.locator('.cs-body').getByText('note.txt was written in the second worktree').waitFor({ timeout: 30_000 });
+      await h.idle();
+      t.check('it ran there, and the folder is among the projects', [existsSync(join(tree, 'note.txt')), (await h.call<{ others: Array<{ rootDir: string }> }>('GET', '/project')).others.map((o) => o.rootDir)], [true, [tree]]);
+    } finally {
+      process.env.USERPROFILE = profile;
+    }
+  });
+
+  /*
    * A script the chat wrote is the operator's to run (operator, 2026-10-26): the runner refuses it, the chat hands it
    * over, and the card says what to run, where, what should be seen, with the script in full and where it is, and its
    * revision; "Send the script back for a correction" opens a note that must be written first; "I ran it — send the

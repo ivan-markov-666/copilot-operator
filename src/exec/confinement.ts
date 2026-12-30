@@ -554,29 +554,34 @@ function outside(what: string, c: Confinement): string {
  * the machine's own settings first, then an install that lands outside, then any path at all.
  */
 export function confinementRefusal(command: string, c: Confinement): string | null {
+  return outsidePath(command, c)?.reason ?? null;
+}
+
+/** The same, with the full path it is about where it is one path on the disk (2026-12-30, for `otherFolder.ts`). */
+export function outsidePath(command: string, c: Confinement): { reason: string; path?: string } | null {
   if (PROVIDERS.test(command)) {
-    return outside('the registry and the other non-file providers belong to the machine, not the project', c);
+    return { reason: outside('the registry and the other non-file providers belong to the machine, not the project', c) };
   }
   for (const { what, pattern } of MACHINE) {
-    if (pattern.test(command)) return outside(`this manages ${what}, which is the computer's, not the project's`, c);
+    if (pattern.test(command)) return { reason: outside(`this manages ${what}, which is the computer's, not the project's`, c) };
   }
   for (const { what, pattern, instead } of GLOBAL_INSTALL) {
     if (pattern.test(command)) {
-      return `refused: ${what} lands outside the project folders. ${instead[0]!.toUpperCase()}${instead.slice(1)}.`;
+      return { reason: `refused: ${what} lands outside the project folders. ${instead[0]!.toUpperCase()}${instead.slice(1)}.` };
     }
   }
   const pip = pipRefusal(command);
-  if (pip) return pip;
+  if (pip) return { reason: pip };
 
   // Paths are read from the command line without the text it writes into a file: see `withoutWrittenText`.
   const line = withoutModuleSpecifiers(withoutWrittenText(command), command, c);
   const env = ENV_LOCATION.exec(withoutOwnTemp(line));
-  if (env) return outside(`\`${env[0]}\` is a location on the machine — the operator's profile or the system — not in the project`, c);
+  if (env) return { reason: outside(`\`${env[0]}\` is a location on the machine — the operator's profile or the system — not in the project`, c) };
   if (HOME_VAR.test(line) || TILDE.test(line)) {
-    return outside('`~` and `$HOME` are the operator\'s profile, not the project', c);
+    return { reason: outside('`~` and `$HOME` are the operator\'s profile, not the project', c) };
   }
-  if (UNC.test(line)) return outside('a network share is not the project', c);
-  if (CD_TO_ROOT.test(line)) return outside('this changes to the root of the drive', c);
+  if (UNC.test(line)) return { reason: outside('a network share is not the project', c) };
+  if (CD_TO_ROOT.test(line)) return { reason: outside('this changes to the root of the drive', c) };
   /*
    * A drive alone — `cd D:`, `Set-Location "D:"`, `D:` as a statement, `Get-ChildItem D:` — is that drive's current folder
    * (third hunt, 2026-11-20). Read outside quotes, or after a change of location: `{ c: 1, d: 2 }` in code is not one.
@@ -586,20 +591,20 @@ export function confinementRefusal(command: string, c: Confinement): string | nu
   if (cdDrive) lone.push(cdDrive[1]!);
   for (const d of lone) {
     const where = win32.resolve(c.cwd, d);
-    if (!isWithin(where, c.roots)) return outside(`\`${d}\` is ${where}, outside the project`, c);
+    if (!isWithin(where, c.roots)) return { reason: outside(`\`${d}\` is ${where}, outside the project`, c), path: where };
   }
 
   for (const p of drivePaths(line)) {
-    if (!isWithin(p, c.roots)) return outside(`\`${p}\` is outside the project`, c);
+    if (!isWithin(p, c.roots)) return { reason: outside(`\`${p}\` is outside the project`, c), path: p };
   }
   for (const t of tokens(line)) {
     if (CLIMBS.test(t)) {
       const resolved = win32.resolve(c.cwd, t);
-      if (!isWithin(resolved, c.roots)) return outside(`\`${t}\` climbs out of the project to ${resolved}`, c);
+      if (!isWithin(resolved, c.roots)) return { reason: outside(`\`${t}\` climbs out of the project to ${resolved}`, c), path: resolved };
       continue;
     }
     const fromRoot = rootRelative(t, c.cwd);
-    if (fromRoot && !isWithin(fromRoot, c.roots)) return outside(`\`${t}\` is ${fromRoot}, outside the project`, c);
+    if (fromRoot && !isWithin(fromRoot, c.roots)) return { reason: outside(`\`${t}\` is ${fromRoot}, outside the project`, c), path: fromRoot };
   }
   return null;
 }

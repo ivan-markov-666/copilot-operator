@@ -1397,6 +1397,11 @@ export type PendingApproval = {
   /** Set when the step reaches a platform with the operator's access (2026-10-23): its name, as the card says it. */
   platform?: string;
   /**
+   * Set when the step goes into repositories outside the project folders (2026-12-30): run = add them to the projects in
+   * Settings and run it; skip = refused, and not asked about again in this run. Asked in every mode.
+   */
+  folders?: string[];
+  /**
    * Set when "Run this and the rest" cannot be given to this run (2026-11-19: offered on every card, refused at every
    * press under the default Settings, which have no isolation): what stands in the way, for the card to say instead.
    */

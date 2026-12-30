@@ -930,6 +930,8 @@ export type Approval = {
   network?: string;
   /** Set when the step reaches a platform with the operator's access (Azure, AWS, GitHub…); asked about in every run. */
   platform?: string;
+  /** Set when the step goes into repositories outside the project folders: Run adds them to the projects in Settings. */
+  folders?: string[];
   /** Set when "Run this and the rest" cannot be given to this run: what stands in the way (2026-11-19). */
   runAllOff?: 'lock' | 'isolation' | 'allowlist';
   /** Set when its program is set to read only and this command could not be read as only reading: why, in English. */

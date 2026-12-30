@@ -10,6 +10,7 @@ import type { Step } from '../protocol/replySchema.js';
 import type { Actor } from '../session/model.js';
 import { staticCheck, describeStep, type PolicyConfig, type PolicyDecision } from './policy.js';
 import type { Confinement } from './confinement.js';
+import { folderDeclined, foldersWanted } from './otherFolder.js';
 import { networkFetchReason, networkFetchRefusal } from './network.js';
 import { notHeldFor, scriptNetworkReason } from './policy.js';
 import { platformOf, platformReason } from './platforms.js';
@@ -57,7 +58,15 @@ export type HeldFor = {
    * the card. Asked about in a run without asking too, unless Settings run them (`writtenScripts: run`).
    */
   scripts?: ShownScript[];
+  /** Repositories outside the project folders this step goes into, which the operator may allow (2026-12-30, `otherFolder.ts`). */
+  folders?: string[];
 };
+
+/**
+ * How another folder is let in, where there is somebody to ask: whether a chat working in this folder can be given one,
+ * and the operator's yes made real — the folder added to the projects in Settings. Throws with why it could not be.
+ */
+export type FolderGrant = { may: (cwd: string) => Promise<boolean>; allow: (dirs: string[]) => Promise<void> };
 
 /** A script the bot wrote, as the card shows it: where it is, its kind, and what is in it. */
 export type ShownScript = { path: string; kind: ScriptKind; text?: string; cut?: boolean; problem?: string; script?: string };
@@ -82,12 +91,54 @@ export type Ask = (step: Step, ctx: AuthorizeContext, held?: HeldFor) => Promise
  * without asking" — a Stop that landed between the runner's own look at the signal and this answer
  * let one more step run.
  */
-export function makeAuthorizer(cfg: PolicyConfig, askPerson: Ask, signal?: AbortSignal): StepAuthorizer {
+export function makeAuthorizer(cfg: PolicyConfig, askPerson: Ask, signal?: AbortSignal, grant?: FolderGrant): StepAuthorizer {
+  /** This run's answers about other folders: let in for each of its tasks, two chats' worker too; said no to, not asked again. */
+  const allowed = new Set<string>();
+  const declined = new Set<string>();
+  /** The refusal of a step for the folder it goes to, put to the operator; null when nothing stands in its way any more. */
+  const letIn = async (step: Step, ctx: AuthorizeContext, blocked: PolicyDecision): Promise<{ stays: PolicyDecision } | { asked: boolean }> => {
+    const c = ctx.confinement;
+    // The reviewer judges the work where it is; it is given no new place to look.
+    if (!grant || !c || ctx.actor === 'review') return { stays: blocked };
+    const dirs = foldersWanted(step.cmd, c);
+    // Only when the folder is all that stands in the way: a refused command is refused in any folder.
+    if (dirs.length === 0 || staticCheck(step, cfg, undefined, { ...c, roots: [...c.roots, ...dirs] }, ctx.actor)) return { stays: blocked };
+    const known = (d: string): boolean => allowed.has(d.toLowerCase());
+    const ask = dirs.filter((d) => !known(d));
+    if (ask.some((d) => declined.has(d.toLowerCase()))) return { stays: { action: 'skip', reason: folderDeclined(ask) } };
+    if (ask.length > 0) {
+      if (!(await grant.may(c.cwd))) return { stays: blocked };
+      const answer = await askPerson(step, ctx, { folders: ask });
+      if (answer.action === 'skip') {
+        for (const d of ask) declined.add(d.toLowerCase());
+        return { stays: { ...answer, reason: folderDeclined(ask) } };
+      }
+      if (answer.action !== 'run') return { stays: answer };
+      if (signal?.aborted) return { stays: { action: 'abort', reason: 'stopped by the operator', by: 'operator' } };
+      try {
+        await grant.allow(ask);
+      } catch (e) {
+        return { stays: { action: 'skip', reason: `refused: the operator allowed ${ask.join(' and ')}, but it could not be added to the projects in Settings: ${(e as Error).message}` } };
+      }
+      for (const d of ask) allowed.add(d.toLowerCase());
+    }
+    // The run's own list, which its checks and its review read too.
+    c.roots.push(...dirs);
+    return { asked: ask.length > 0 };
+  };
   return {
-    async authorize(step, ctx) {
+    async authorize(step, given) {
+      let ctx = given;
       if (signal?.aborted) return { action: 'abort', reason: 'stopped by the operator', by: 'operator' };
       const blocked = staticCheck(step, cfg, undefined, ctx.confinement, ctx.actor);
-      if (blocked) return blocked;
+      if (blocked) {
+        const folder = await letIn(step, ctx, blocked);
+        if ('stays' in folder) return folder.stays;
+        // The card showed the command and said it runs: not put again as a plain one. A hold of its own still asks.
+        if (folder.asked) ctx = { ...ctx, chosen: true };
+        const still = staticCheck(step, cfg, undefined, ctx.confinement, ctx.actor);
+        if (still) return still;
+      }
       /*
        * Asked, and the run gone over to running without asking meanwhile ("run the rest without asking"): the rules of a
        * run nobody watches are put to the step before it runs (audit, 2026-10-27) — it was checked as a watched one.

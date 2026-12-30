@@ -22,6 +22,7 @@ const planText = `## ${en['pm.existing']}\n\nOnly README.md.\n\n## ${en['pm.appr
 console.log('--- a command ---');
 t.check('the heading and the command, nothing it does not have', cardCopy(say, base), `${en['chat.askTitle']}\n\n\`\`\`\nnpm test\n\`\`\``);
 t.check('its own heading where it has one', cardCopy(say, base, say('approval.title', { n: 3 })).split('\n\n')[0], say('approval.title', { n: 3 }));
+t.check('another folder it goes into', cardCopy(say, { ...base, folders: ['C:\\w\\erp'] }).split('\n\n')[2], say('approval.folders', { folders: 'C:\\w\\erp' }));
 t.check(
   'its warnings and the scripts it runs, each in full',
   cardCopy(say, {

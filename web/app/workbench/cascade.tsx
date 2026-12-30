@@ -1444,13 +1444,15 @@ function AskCard({ approval, onDecided }: { approval: Approval; onDecided: Decid
       </div>
       {/* A platform reached with the operator's own access (2026-10-23): said, and never run on "the rest". */}
       {approval.platform && <p className="reason small">{t('approval.platform', { platform: approval.platform })}</p>}
+      {/* Another repository (2026-12-30): allowed here, without going to Settings. */}
+      {approval.folders && <p className="reason small" data-folders="">{t('approval.folders', { folders: approval.folders.join(', ') })}</p>}
       {/* A program set to read only, with a command the bot could not read as only reading (2026-10-26). */}
       {approval.readOnly && <p className="reason small cs-read-only">{t('approval.readOnly')}</p>}
       {/* Scripts the bot wrote that this runs, which Settings let it run: in full, to read first (2026-10-27). */}
       {(approval.scripts?.length ?? 0) > 0 && <WrittenScripts scripts={approval.scripts!} />}
       <div className="row">
-        <button type="button" className="primary" {...mark('run')} onClick={() => void answer('run')}>{t('chat.askRun')}</button>
-        {!approval.network && !approval.platform && !approval.runAllOff && <button type="button" {...mark('run-all')} onClick={() => void answer('run-all')}>{t('chat.askRunAll')}</button>}
+        <button type="button" className="primary" {...mark('run')} onClick={() => void answer('run')}>{t(approval.folders ? 'approval.folderRun' : 'chat.askRun')}</button>
+        {!approval.network && !approval.platform && !approval.folders && !approval.runAllOff && <button type="button" {...mark('run-all')} onClick={() => void answer('run-all')}>{t('chat.askRunAll')}</button>}
         <button type="button" {...mark('skip')} onClick={() => void answer('skip')}>{t('chat.askSkip')}</button>
       </div>
       <RunAllOff approval={approval} />

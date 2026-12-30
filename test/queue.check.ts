@@ -455,6 +455,33 @@ try {
   t.check('sent again, it ran without asking, and the task was done', [ran.status, cards, readFileSync(join(hp.repo, 'cmd.txt'), 'utf8').trim()], ['done', 0, 'cmd']);
   t.truthy('the chat was told it is approved now', again.includes('The command you were waiting to run is approved now'), again.slice(0, 1200));
 
+  // Another repository the command goes into (2026-12-30): its card set aside too, and allowed there, the folder is let in.
+  const profile = process.env.USERPROFILE;
+  // The harness works in the profile's AppData, which is never offered: the profile is elsewhere for this one.
+  process.env.USERPROFILE = join(hp.repo, 'nobody');
+  try {
+    const tree = `${hp.repo}-erp`;
+    hp.git('worktree', 'add', '-q', '-b', 'erp', tree);
+    await hp.call('PUT', '/queue', { items: [{ id: 'f1', name: 'Another folder', prompt: 'Write far.txt in the second worktree.', model: '', dependsOn: [], branch: 'folder', review: false }] });
+    hp.chat.script(reply.steps(write(`'${join(tree, 'far.txt')}'`, 'far')));
+    await hp.call('POST', '/queue/run');
+    const folderParked = await waitFor('the folder\'s card to be set aside', async () => {
+      const q = await hp!.call<QueueView>('GET', '/queue');
+      return !q.running && q.items[0]!.status === 'parked' ? (q.items[0] as QueueItem) : null;
+    }, 120_000);
+    t.check('another folder unanswered: set aside with the folder it asks for', [folderParked.waitsFor?.kind, (folderParked.waitsFor?.approval as { folders?: string[] } | undefined)?.folders, existsSync(join(tree, 'far.txt'))], ['command', [tree], false]);
+    await hp.call('POST', '/queue/items/f1/answer', { decision: 'run' });
+    hp.chat.script(reply.steps(write(`'${join(tree, 'far.txt')}'`, 'far')), reply.done('I wrote far.txt in the second worktree, which the operator allowed when asked for it.'));
+    await hp.call('POST', '/queue/run');
+    const far = await waitFor('the allowed command to run', async () => {
+      const q = await hp!.call<QueueView>('GET', '/queue');
+      return !q.running && q.items[0]!.status !== 'waiting' && q.items[0]!.status !== 'running' ? q.items[0]! : null;
+    }, 120_000);
+    t.check('allowed there: it ran, and the folder is among the projects', [far.status, existsSync(join(tree, 'far.txt')), (await hp.call<{ others: Array<{ rootDir: string }> }>('GET', '/project')).others.map((o) => o.rootDir)], ['done', true, [tree]]);
+  } finally {
+    process.env.USERPROFILE = profile;
+  }
+
   // Two chats: the lead's question unanswered, set aside; answered, the lead is told the answer in its own conversation.
   await hp.call('PUT', '/queue', { items: [{ id: 'l1', name: 'Led', prompt: 'Find where done.txt should go, and say it.', model: 'Think deeper', dependsOn: [], branch: 'folder', review: false, lead: true }] });
   hp.chat.script(reply.lead.ask('Should done.txt go at the root, or in a folder of its own?', ['at the root', 'in a folder'], { understanding: 'Where done.txt should go, said in a sentence.' }));

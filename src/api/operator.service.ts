@@ -3698,7 +3698,7 @@ export class OperatorService {
    * has it, and not one that downloads or reaches a platform, which is asked about in every run anyway.
    */
   private runAllOff(a: PendingApproval): PendingApproval['runAllOff'] {
-    if (a.plan || a.question || a.retry || a.model || a.network || a.platform) return undefined;
+    if (a.plan || a.question || a.retry || a.model || a.network || a.platform || a.folders) return undefined;
     const run = this.running.get(this.runKey(a.sessionId));
     if (!run || run.mode === 'unattended') return undefined;
     return unattendedBlock(run.policy) ?? undefined;
@@ -3805,7 +3805,7 @@ export class OperatorService {
         // A fetch waits for its own answer: "run the rest without asking" is not an answer to it; nor is a question, nor
         // a platform reached with the operator's access, a read-only program's unclear line, a subtask's retry, or a
         // script the bot wrote that Settings put to the operator first (audit, 2026-10-27: these were let go).
-        if (w.approval.network || w.approval.model || w.approval.question || w.approval.plan || w.approval.platform || w.approval.readOnly || w.approval.retry) continue;
+        if (w.approval.network || w.approval.model || w.approval.question || w.approval.plan || w.approval.platform || w.approval.readOnly || w.approval.retry || w.approval.folders) continue;
         if (w.approval.scripts && run.policy.writtenScripts !== 'run') continue;
         // Being set aside by the queue (2026-11-19): its answer is given on the queue's page.
         if (this.parking.has(id)) continue;
@@ -3834,7 +3834,7 @@ export class OperatorService {
         // This is checked per step rather than captured once, which is what makes the switch
         // take effect from the very next step instead of the next run. A held step is the
         // exception: it is asked about in an unattended run too, which is the point of holding it.
-        const forTheOperator = !!(held?.network || held?.platform || held?.readOnly || (held?.scripts && policy.writtenScripts !== 'run'));
+        const forTheOperator = !!(held?.folders || held?.network || held?.platform || held?.readOnly || (held?.scripts && policy.writtenScripts !== 'run'));
         if (!forTheOperator && this.running.get(this.runKey(ctx.sessionId ?? ''))?.mode === 'unattended') {
           resolvePromise({ action: 'run' });
           return;
@@ -3859,6 +3859,7 @@ export class OperatorService {
           ...(ctx.actor ? { actor: ctx.actor } : {}),
           ...(held?.network ? { network: held.network } : {}),
           ...(held?.platform ? { platform: held.platform } : {}),
+          ...(held?.folders ? { folders: held.folders } : {}),
           ...(held?.readOnly ? { readOnly: held.readOnly } : {}),
           ...(held?.scripts ? { scripts: held.scripts } : {}),
         };
@@ -3866,12 +3867,34 @@ export class OperatorService {
         this.parkLater(approval);
         this.bus.publish({ sessionId: approval.sessionId, taskId: approval.taskId, type: 'approval-requested', level: 'warn',
           message: held
-            ? `held for the operator — ${[held.platform ? `it reaches ${held.platform} with the operator's access` : '', held.readOnly ? `set to read only, and ${held.readOnly}` : '', held.network ?? ''].filter(Boolean).join('; ')}: ${approval.description}`
+            ? `held for the operator — ${[held.folders ? `it goes into ${held.folders.join(', ')}, outside the project folders` : '', held.platform ? `it reaches ${held.platform} with the operator's access` : '', held.readOnly ? `set to read only, and ${held.readOnly}` : '', held.network ?? ''].filter(Boolean).join('; ')}: ${approval.description}`
             : `waiting for approval: ${approval.description}`,
           data: { ...approval } });
       }),
       signal,
+      { may: (cwd) => this.mayGetFolders(cwd), allow: (dirs) => this.allowFolders(dirs) },
     );
+  }
+
+  /** Only a chat working in one of the projects reaches the others (`sessionRoots`): elsewhere a yes would hold for one message. */
+  private async mayGetFolders(cwd: string): Promise<boolean> {
+    const p = (await this.settings.load()).project;
+    return [p.rootDir, ...p.others.map((o) => o.rootDir)].some((d) => !!d?.trim() && folderInside(cwd, d));
+  }
+
+  /** The operator's yes on the card (2026-12-30): the folders among the projects in Settings, each under a name of its own. */
+  private async allowFolders(dirs: string[]): Promise<void> {
+    const p = await this.project();
+    const others = p.others.map((o) => ({ name: o.name, rootDir: o.rootDir, level2: o.level2, readOnly: o.readOnly === true }));
+    for (const dir of dirs) {
+      if ([p.rootDir, ...others.map((o) => o.rootDir)].some((d) => d && sameFolder(d, dir))) continue;
+      const taken = new Set([p.name, ...others.map((o) => o.name)].map((n) => (n ?? '').toLowerCase()));
+      const base = basename(dir) || dir;
+      let name = base;
+      for (let n = 2; taken.has(name.toLowerCase()); n += 1) name = `${base} (${n})`;
+      others.push({ name, rootDir: dir, level2: '', readOnly: false });
+    }
+    await this.setProject({ others });
   }
 
   // --- events ---------------------------------------------------------------------------
