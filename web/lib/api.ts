@@ -151,6 +151,10 @@ export type ChangesCheck =
   | { ok: false; issues: Array<{ path: string; message: string }>; warnings: string[] };
 
 /** The project folder the workbench has open; see `session/workspace.ts`. */
+/** A project of Settings in the tree (2026-12-31): `active`, the one new conversations work in. */
+export type WorkspaceProject = Workspace & { readOnly: boolean; active: boolean };
+/** `dir` of a request: another project of Settings than the open one; none, the open one. */
+const inDir = (dir: string | undefined, first = false): string => (dir ? `${first ? '?' : '&'}dir=${encodeURIComponent(dir)}` : '');
 export type Workspace = { dir: string; name: string; ok: boolean; isRepo: boolean; branch?: string; problem?: string };
 /** "New branch from main" (2026-10-26): what it would start from. See `NewBranchPlan` in src/vcs/newBranch.ts. */
 export type NewBranchPlan = {
@@ -1148,6 +1152,7 @@ export type GitCause = 'message' | 'nothing' | 'identity' | 'unmerged' | 'lock' 
 /** The operator's commit or push, as the Git view follows it (2026-11-11): see `GitOp` in src/vcs/operatorGit.ts. */
 export type GitOp = {
   id: string;
+  dir: string;
   kind: 'commit' | 'push';
   state: 'running' | 'done' | 'failed' | 'hooks';
   startedAt: string;
@@ -1553,7 +1558,10 @@ export const api = {
   setQueueSettings: (parkAfterSec: number) => call<Queue>('/queue/settings', { method: 'PUT', body: JSON.stringify({ parkAfterSec }) }),
   /** The answer to a task the queue set aside while it waited; it carries on at the queue's next turn. */
   answerParked: (itemId: string, answer: ParkedAnswerInput) => call<Queue>(`/queue/items/${encodeURIComponent(itemId)}/answer`, { method: 'POST', body: JSON.stringify(answer) }),
-  workspaceFiles: () => call<{ dir: string; files: string[]; truncated: boolean }>('/workspace/files'),
+  workspaceProjects: () => call<WorkspaceProject[]>('/workspace/projects'),
+  /** One more project beside the ones there. */
+  addWorkspaceProject: (dir: string) => call<WorkspaceProject[]>('/workspace/projects', { method: 'POST', body: JSON.stringify({ dir }) }),
+  workspaceFiles: (dir?: string) => call<{ dir: string; files: string[]; truncated: boolean }>(`/workspace/files${inDir(dir, true)}`),
   workspaceSearch: (q: string, o: { matchCase: boolean; wholeWord: boolean; regex: boolean; include: string; exclude: string }) =>
     call<SearchResult>(
       `/workspace/search?${new URLSearchParams({ q, case: o.matchCase ? '1' : '', word: o.wholeWord ? '1' : '', regex: o.regex ? '1' : '', include: o.include, exclude: o.exclude }).toString()}`,
@@ -1568,25 +1576,25 @@ export const api = {
   saveWorkspaceFile: (path: string, text: string, base?: string, dir?: string, again?: boolean) =>
     call<{ path: string; version: string; size: number }>('/workspace/file', { method: 'PUT', body: JSON.stringify({ path, text, ...(base ? { base } : {}), ...(dir ? { dir } : {}), ...(again ? { again: true } : {}) }) }),
   /** The open folder's git: what changed, staged and not, and the branch's commits. Read-only. */
-  workspaceGit: () => call<WorkspaceGit>('/workspace/git'),
+  workspaceGit: (dir?: string) => call<WorkspaceGit>(`/workspace/git${inDir(dir, true)}`),
   /** Everything the branch changed against `base` (one of the branches it lists), as a pull request shows it. */
-  workspaceBranch: (base?: string) => call<BranchChanges>(`/workspace/git/branch${base ? `?base=${encodeURIComponent(base)}` : ''}`),
+  workspaceBranch: (base?: string, dir?: string) => call<BranchChanges>(`/workspace/git/branch?base=${encodeURIComponent(base ?? '')}${inDir(dir)}`),
   /** The two numbers on the Git button: files not committed, and files on this branch against `base`. */
-  workspaceGitCounts: (base?: string) => call<GitCounts>(`/workspace/git/counts${base ? `?base=${encodeURIComponent(base)}` : ''}`),
-  workspaceCommit: (sha: string) => call<GitCommit & { body: string; files: GitFile[] }>(`/workspace/git/commit?sha=${encodeURIComponent(sha)}`),
+  workspaceGitCounts: (base?: string, dir?: string) => call<GitCounts>(`/workspace/git/counts?base=${encodeURIComponent(base ?? '')}${inDir(dir)}`),
+  workspaceCommit: (sha: string, dir?: string) => call<GitCommit & { body: string; files: GitFile[] }>(`/workspace/git/commit?sha=${encodeURIComponent(sha)}${inDir(dir)}`),
   /** The operator's own git (2026-11-11): files staged or unstaged (`'all'` for the whole list); the folder's git after. */
-  gitStage: (how: 'stage' | 'unstage', which: string[] | 'all') =>
-    call<WorkspaceGit>(`/workspace/git/${how}`, { method: 'POST', body: JSON.stringify(which === 'all' ? { all: true } : { paths: which }) }),
+  gitStage: (how: 'stage' | 'unstage', which: string[] | 'all', dir?: string) =>
+    call<WorkspaceGit>(`/workspace/git/${how}${inDir(dir, true)}`, { method: 'POST', body: JSON.stringify(which === 'all' ? { all: true } : { paths: which }) }),
   /** A commit, started: followed with `gitOp`. `all` commits every change and new file. */
-  gitCommit: (message: string, all: boolean, choice: GitHookChoice = {}) => call<GitOp>('/workspace/git/commit', { method: 'POST', body: JSON.stringify({ message, all, ...choice }) }),
+  gitCommit: (message: string, all: boolean, choice: GitHookChoice = {}, dir?: string) => call<GitOp>(`/workspace/git/commit${inDir(dir, true)}`, { method: 'POST', body: JSON.stringify({ message, all, ...choice }) }),
   /** A push of the branch the folder is on, started: followed with `gitOp`. */
-  gitPush: (choice: GitHookChoice = {}) => call<GitOp>('/workspace/git/push', { method: 'POST', body: JSON.stringify(choice) }),
+  gitPush: (choice: GitHookChoice = {}, dir?: string) => call<GitOp>(`/workspace/git/push${inDir(dir, true)}`, { method: 'POST', body: JSON.stringify(choice) }),
   gitOp: () => call<{ op: GitOp | null }>('/workspace/git/op'),
-  gitIdentity: () => call<{ name: string; email: string }>('/workspace/git/identity'),
-  setGitIdentity: (name: string, email: string, global: boolean) => call<{ name: string; email: string }>('/workspace/git/identity', { method: 'PUT', body: JSON.stringify({ name, email, global }) }),
+  gitIdentity: (dir?: string) => call<{ name: string; email: string }>(`/workspace/git/identity${inDir(dir, true)}`),
+  setGitIdentity: (name: string, email: string, global: boolean, dir?: string) => call<{ name: string; email: string }>(`/workspace/git/identity${inDir(dir, true)}`, { method: 'PUT', body: JSON.stringify({ name, email, global }) }),
   /** A file of those lists, as it was before and after: for the side-by-side view. */
-  workspaceGitFile: (area: GitArea, path: string, commit?: string) =>
-    call<ChangedFileContent>(`/workspace/git/file?area=${area}&path=${encodeURIComponent(path)}${commit ? `&commit=${encodeURIComponent(commit)}` : ''}`),
+  workspaceGitFile: (area: GitArea, path: string, commit?: string, dir?: string) =>
+    call<ChangedFileContent>(`/workspace/git/file?area=${area}&path=${encodeURIComponent(path)}${commit ? `&commit=${encodeURIComponent(commit)}` : ''}${inDir(dir)}`),
   /** The chat: its conversations, and a message — a task of the conversation, or a note while it works. */
   chatThreads: () => call<ChatThread[]>('/chat/threads'),
   /** `planMode` for a new conversation: the plan first, approved in the chat (an existing one's is set with `updateSession`). */

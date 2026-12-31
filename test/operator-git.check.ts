@@ -67,7 +67,7 @@ function setUp(name: string): { work: string; remote: string } {
 
 /** A commit or a push as the service runs one: its record, as the view would read it at the end. */
 async function op(kind: GitOp['kind'], run: (update: (p: Partial<GitOp>) => void) => Promise<void>): Promise<GitOp> {
-  const o: GitOp = { id: 'x', kind, state: 'running', startedAt: new Date().toISOString(), command: '', output: '', hooks: 'none' };
+  const o: GitOp = { id: 'x', dir: '', kind, state: 'running', startedAt: new Date().toISOString(), command: '', output: '', hooks: 'none' };
   await run((p) => Object.assign(o, p));
   return o;
 }

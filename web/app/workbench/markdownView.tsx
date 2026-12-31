@@ -153,7 +153,7 @@ export function slugOf(text: string): string {
     .replace(/\s+/g, '-');
 }
 
-type Ctx = { dir: string; onOpenFile: (path: string) => void; t: ReturnType<typeof useT>['t'] };
+type Ctx = { /** The project the file is in. */ project?: string; dir: string; onOpenFile: (path: string) => void; t: ReturnType<typeof useT>['t'] };
 
 /**
  * A link's path with its %-escapes read, or as it is written when they are not escapes: "50%.md" is a file of that
@@ -201,7 +201,7 @@ function inline(text: string, ctx: Ctx, key = 'i'): ReactNode[] {
           </a>
         );
       }
-      return <img key={k()} src={`${API}/workspace/raw?path=${encodeURIComponent(local)}`} alt={m[1]} title={m[3]} loading="lazy" />;
+      return <img key={k()} src={`${API}/workspace/raw?path=${encodeURIComponent(local)}${ctx.project ? `&dir=${encodeURIComponent(ctx.project)}` : ''}`} alt={m[1]} title={m[3]} loading="lazy" />;
     }],
     [/^\[((?:[^\][]|\[[^\]]*\])*)\]\(\s*<?([^\s)>]*)>?(?:\s+"([^"]*)")?\s*\)/, (m) => link(m[2]!, inline(m[1]!, ctx, k()), m[3])],
     [/^<(https?:\/\/[^>\s]+)>/, (m) => link(m[1]!, [m[1]!])],
@@ -396,8 +396,8 @@ function aliasOf(lang: string): string | undefined {
   return map[lang];
 }
 
-export function MarkdownView({ text, path, onOpenFile }: { text: string; path: string; onOpenFile: (path: string) => void }) {
+export function MarkdownView({ text, path, project, onOpenFile }: { text: string; path: string; project?: string; onOpenFile: (path: string) => void }) {
   const { t } = useT();
   const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
-  return <article className="md">{render(parseBlocks(text), { dir, onOpenFile, t })}</article>;
+  return <article className="md">{render(parseBlocks(text), { project, dir, onOpenFile, t })}</article>;
 }

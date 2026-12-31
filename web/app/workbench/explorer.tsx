@@ -6,7 +6,8 @@
  * (2026-10-20).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, type BranchChanges, type GitArea, type GitFile, type Workspace, type WorkspaceGit } from '../../lib/api';
+import { api, type BranchChanges, type GitArea, type GitFile, type Workspace, type WorkspaceGit, type WorkspaceProject } from '../../lib/api';
+import { folderKey } from '../../lib/drafts';
 import { BranchSection } from './branchChanges';
 import { GitActions } from './gitActions';
 import { useGitBase } from '../../lib/gitBase';
@@ -17,11 +18,82 @@ import { FileIcon } from './fileIcon';
 import { BranchIcon } from '../branchIcon';
 
 /** The file a kept tab asked to be shown among the files (its double click, 2026-10-29); `n` asks again for the same one. */
-export type Reveal = { path: string; n: number };
+export type Reveal = { path: string; n: number; /** The project it is in, when not the open one. */ dir?: string };
 
-export function Explorer({ view, onOpen, reveal, workspace, onOpenFolder, grip }: { view: SideView; onOpen: (tab: Tab) => void; reveal?: Reveal | null; workspace: Workspace | null; onOpenFolder: () => void; /** Moves the panel (see `panelGrip.tsx`). */ grip?: React.ReactNode }) {
-  if (view === 'commits') return <GitView workspace={workspace} onOpen={onOpen} onOpenFolder={onOpenFolder} grip={grip} />;
-  return <Files workspace={workspace} onOpen={onOpen} reveal={reveal} onOpenFolder={onOpenFolder} grip={grip} />;
+type ViewProps = {
+  onOpen: (tab: Tab) => void;
+  workspace: Workspace | null;
+  /** The projects of Settings (operator, 2026-12-31: "a second project beside the first, not in its place"). */
+  projects: WorkspaceProject[] | null;
+  onOpenFolder: () => void;
+  onAddFolder: () => void;
+  /** New conversations work in this project from now on. */
+  onWorkHere: (dir: string) => void;
+  /** Moves the panel (see `panelGrip.tsx`). */
+  grip?: React.ReactNode;
+};
+
+export function Explorer({ view, reveal, ...rest }: ViewProps & { view: SideView; reveal?: Reveal | null }) {
+  return view === 'commits' ? <GitView {...rest} /> : <Files {...rest} reveal={reveal} />;
+}
+
+/** Which projects are folded or not in a view, as left in this browser. */
+const OPEN_KEY = 'cop.projects.open';
+function openKept(): Record<string, boolean> {
+  try {
+    return (JSON.parse(window.localStorage.getItem(OPEN_KEY) ?? '{}') ?? {}) as Record<string, boolean>;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * One project of several, under its name and its branch: folded away or not, the one the chat works in marked, one for
+ * reference only said to be one, any other with "Work here". What is in it is read only while it can be seen, and stays
+ * as it was when it is folded.
+ */
+function ProjectSection({ view, project, first, reveal, onWorkHere, children }: { view: 'files' | 'git'; project: WorkspaceProject; /** Open when nothing was chosen for it yet. */ first: boolean; reveal?: number; onWorkHere: (dir: string) => void; children: (shown: boolean) => React.ReactNode }) {
+  const { t } = useT();
+  const key = `${view}:${folderKey(project.dir)}`;
+  const [chosen, setChosen] = useState<boolean | null>(() => openKept()[key] ?? null);
+  const open = chosen ?? first;
+  const seen = useRef(false);
+  if (open) seen.current = true;
+  const set = (v: boolean): void => {
+    setChosen(v);
+    try {
+      window.localStorage.setItem(OPEN_KEY, JSON.stringify({ ...openKept(), [key]: v }));
+    } catch {
+      /* kept for this visit only */
+    }
+  };
+  // A file of it asked to be shown opens it.
+  useEffect(() => {
+    if (reveal) setChosen(true);
+  }, [reveal]);
+  return (
+    <section className={`wb-project${project.active ? ' active' : ''}`} data-project={project.dir} aria-label={project.name}>
+      <div className="wb-project-head">
+        <button type="button" className="wb-project-name" aria-expanded={open} onClick={() => set(!open)} title={project.dir}>
+          <span className="wb-chev" aria-hidden="true">{open ? '▾' : '▸'}</span>
+          <strong>{project.name}</strong>
+          {project.branch && (
+            <span className="muted small wb-project-branch">
+              <BranchIcon /> {project.branch}
+            </span>
+          )}
+        </button>
+        {project.active ? (
+          <span className="wb-project-tag here" title={t('wb.worksHereWhy')}>{t('wb.worksHere')}</span>
+        ) : project.readOnly ? (
+          <span className="wb-project-tag" title={t('proj.readOnly')}>{t('wb.referenceTag')}</span>
+        ) : project.ok ? (
+          <button type="button" className="quiet small wb-project-work" onClick={() => onWorkHere(project.dir)} title={t('wb.workHereWhy')}>{t('wb.workHere')}</button>
+        ) : null}
+      </div>
+      {seen.current && <div hidden={!open}>{project.ok ? children(open) : <p className="err small wb-pad">{project.problem}</p>}</div>}
+    </section>
+  );
 }
 
 function Head({ title, children, grip }: { title: string; children?: React.ReactNode; grip?: React.ReactNode }) {
@@ -60,8 +132,45 @@ const byName = (a: string, b: string): number => a.localeCompare(b, undefined, {
  * The open project folder as it is on disk (2026-10-17, "like Windsurf"): what the chat works on, every file of
  * it a click from the editor. Read again on demand and every few seconds, so what the chat writes shows up.
  */
-function Files({ workspace, onOpen, reveal, onOpenFolder, grip }: { workspace: Workspace | null; onOpen: (tab: Tab) => void; reveal?: Reveal | null; onOpenFolder: () => void; grip?: React.ReactNode }) {
+function Files({ workspace, projects, onOpen, reveal, onOpenFolder, onAddFolder, onWorkHere, grip }: ViewProps & { reveal?: Reveal | null }) {
   const { t } = useT();
+  const [again, setAgain] = useState(0);
+  const several = (projects?.length ?? 0) > 1;
+  return (
+    <div className="wb-tree">
+      <Head title={several ? t('wb.projects') : workspace?.ok ? workspace.name : t('wb.files')} grip={grip}>
+        <button type="button" className="wb-icon-btn" onClick={onAddFolder} title={t('wb.addFolderWhy')} aria-label={t('wb.addFolder')}>+</button>
+        <button type="button" className="wb-icon-btn" onClick={onOpenFolder} title={t('chat.openFolder')} aria-label={t('chat.openFolder')}>⋯</button>
+        <button type="button" className="wb-icon-btn" onClick={() => setAgain((n) => n + 1)} title={t('wb.refresh')} aria-label={t('wb.refresh')}>↻</button>
+      </Head>
+      {several ? (
+        projects!.map((p) => {
+          const asked = reveal && (reveal.dir ? folderKey(reveal.dir) === folderKey(p.dir) : p.active) ? reveal : null;
+          return (
+            <ProjectSection key={folderKey(p.dir)} view="files" project={p} first={p.active} reveal={asked?.n} onWorkHere={onWorkHere}>
+              {(shown) => <ProjectFiles workspace={p} dir={p.active ? undefined : p.dir} named shown={shown} again={again} reveal={asked} onOpen={onOpen} />}
+            </ProjectSection>
+          );
+        })
+      ) : !workspace ? (
+        <p className="muted small wb-pad">{t('wb.loading')}</p>
+      ) : !workspace.ok ? (
+        <div className="wb-pad">
+          <p className="small">{workspace.problem}</p>
+          <button type="button" className="primary" onClick={onOpenFolder}>{t('chat.openFolder')}</button>
+        </div>
+      ) : (
+        <ProjectFiles workspace={workspace} shown again={again} reveal={reveal} onOpen={onOpen} />
+      )}
+    </div>
+  );
+}
+
+/** The files of one project: the open one, or — with `dir` — another of Settings, whose tabs say which it is. */
+function ProjectFiles({ workspace, dir, named, shown: visible, again, onOpen, reveal }: { workspace: Workspace; dir?: string; /** One of several: its branch is on its heading. */ named?: boolean; shown: boolean; again: number; onOpen: (tab: Tab) => void; reveal?: Reveal | null }) {
+  const { t } = useT();
+  const root = useRef<HTMLUListElement | null>(null);
+  const at = dir ? { dir } : {};
   const [files, setFiles] = useState<string[] | null>(null);
   const [err, setErr] = useState('');
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -72,7 +181,7 @@ function Files({ workspace, onOpen, reveal, onOpenFolder, grip }: { workspace: W
   const read = () =>
     workspace?.ok
       ? api
-          .workspaceFiles()
+          .workspaceFiles(dir)
           .then((r) => {
             setFiles(r.files);
             setErr('');
@@ -84,7 +193,12 @@ function Files({ workspace, onOpen, reveal, onOpenFolder, grip }: { workspace: W
     void read();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workspace?.dir, workspace?.ok]);
-  usePoll(read, 6000, !!workspace?.ok);
+  // Read again on demand, and as it is opened again after it was folded.
+  useEffect(() => {
+    if (visible) void read();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [again, visible]);
+  usePoll(read, 6000, !!workspace?.ok && visible);
 
   /*
    * Showing a file (operator, 2026-10-29: "on the double click, show it in the file system on the left"): its folders
@@ -108,7 +222,7 @@ function Files({ workspace, onOpen, reveal, onOpenFolder, grip }: { workspace: W
   }, [reveal, files]);
   useEffect(() => {
     if (!scrollTo.current) return;
-    const row = [...document.querySelectorAll<HTMLElement>('.wb-tree-list [data-path]')].find((el) => el.dataset.path === scrollTo.current);
+    const row = [...(root.current?.querySelectorAll<HTMLElement>('[data-path]') ?? [])].find((el) => el.dataset.path === scrollTo.current);
     if (!row) return;
     scrollTo.current = '';
     row.scrollIntoView({ block: 'nearest' });
@@ -145,9 +259,9 @@ function Files({ workspace, onOpen, reveal, onOpenFolder, grip }: { workspace: W
             onClick={() => {
               setSelected(f);
               setGone('');
-              onOpen({ kind: 'file', path: f, preview: true });
+              onOpen({ kind: 'file', path: f, ...at, preview: true });
             }}
-            onDoubleClick={() => onOpen({ kind: 'file', path: f })}
+            onDoubleClick={() => onOpen({ kind: 'file', path: f, ...at })}
             title={f}
           >
             <FileIcon path={f} />
@@ -159,19 +273,8 @@ function Files({ workspace, onOpen, reveal, onOpenFolder, grip }: { workspace: W
   );
 
   return (
-    <div className="wb-tree">
-      <Head title={workspace?.ok ? workspace.name : t('wb.files')} grip={grip}>
-        <button type="button" className="wb-icon-btn" onClick={onOpenFolder} title={t('chat.openFolder')} aria-label={t('chat.openFolder')}>⋯</button>
-        <button type="button" className="wb-icon-btn" onClick={() => void read()} title={t('wb.refresh')} aria-label={t('wb.refresh')}>↻</button>
-      </Head>
-      {!workspace ? (
-        <p className="muted small wb-pad">{t('wb.loading')}</p>
-      ) : !workspace.ok ? (
-        <div className="wb-pad">
-          <p className="small">{workspace.problem}</p>
-          <button type="button" className="primary" onClick={onOpenFolder}>{t('chat.openFolder')}</button>
-        </div>
-      ) : err ? (
+    <>
+      {err ? (
         <p className="err small wb-pad">{err}</p>
       ) : !files ? (
         <p className="muted small wb-pad">{t('wb.loading')}</p>
@@ -182,7 +285,7 @@ function Files({ workspace, onOpen, reveal, onOpenFolder, grip }: { workspace: W
               {t('wb.revealGone', { name: gone })}
             </p>
           )}
-          <p className="muted small wb-pad" title={workspace.dir}>
+          {!named && <p className="muted small wb-pad" title={workspace.dir}>
             {workspace.branch ? (
               <>
                 <BranchIcon /> {workspace.branch}
@@ -190,13 +293,13 @@ function Files({ workspace, onOpen, reveal, onOpenFolder, grip }: { workspace: W
             ) : (
               workspace.dir
             )}
-          </p>
-          <ul className="wb-tree-list" role="tree" aria-label={t('wb.files')}>
+          </p>}
+          <ul ref={root} className="wb-tree-list" role="tree" aria-label={named ? `${t('wb.files')}: ${workspace.name}` : t('wb.files')}>
             {render(treeOf(files), '')}
           </ul>
         </>
       )}
-    </div>
+    </>
   );
 }
 
@@ -208,8 +311,40 @@ function Files({ workspace, onOpen, reveal, onOpenFolder, grip }: { workspace: W
  * folder. Since 2026-11-11 the operator's own commit and push too (`gitActions.tsx`): a file staged with its "+" and
  * unstaged with its "−", or all of a list from its heading; it checks out nothing.
  */
-function GitView({ workspace, onOpen, onOpenFolder, grip }: { workspace: Workspace | null; onOpen: (tab: Tab) => void; onOpenFolder: () => void; grip?: React.ReactNode }) {
+function GitView({ workspace, projects, onOpen, onOpenFolder, onWorkHere, grip }: ViewProps) {
   const { t } = useT();
+  const [again, setAgain] = useState(0);
+  // Each project that may be changed, by itself (2026-12-31); the ones for reference only have nothing to show here.
+  const shownHere = (projects ?? []).filter((p) => p.active || !p.readOnly);
+  return (
+    <div className="wb-tree">
+      <Head title={t('git.title')} grip={grip}>
+        <button type="button" className="wb-icon-btn" onClick={() => setAgain((n) => n + 1)} title={t('git.refresh')} aria-label={t('git.refresh')} disabled={!workspace?.ok}>
+          ↻
+        </button>
+      </Head>
+      {shownHere.length > 1 ? (
+        shownHere.map((p) => (
+          <ProjectSection key={folderKey(p.dir)} view="git" project={p} first onWorkHere={onWorkHere}>
+            {(shown) => <ProjectGit workspace={p} dir={p.active ? undefined : p.dir} named shown={shown} again={again} onOpen={onOpen} />}
+          </ProjectSection>
+        ))
+      ) : !workspace?.ok ? (
+        <div className="wb-pad">
+          <p className="muted small">{t('git.noFolder')}</p>
+          <button type="button" onClick={onOpenFolder}>{t('chat.openFolder')}</button>
+        </div>
+      ) : (
+        <ProjectGit workspace={workspace} shown again={again} onOpen={onOpen} />
+      )}
+    </div>
+  );
+}
+
+/** The git of one project: the open one, or — with `dir` — another of Settings. */
+function ProjectGit({ workspace, dir, named, shown: visible, again, onOpen: openTab }: { workspace: Workspace; dir?: string; /** One of several: its branch is on its heading. */ named?: boolean; shown: boolean; again: number; onOpen: (tab: Tab) => void }) {
+  const { t } = useT();
+  const onOpen = (tab: Tab): void => openTab(dir ? { ...tab, dir } : tab);
   const fmt = useFmtTime();
   const [state, setState] = useState<WorkspaceGit | null>(null);
   const [err, setErr] = useState('');
@@ -224,21 +359,25 @@ function GitView({ workspace, onOpen, onOpenFolder, grip }: { workspace: Workspa
   const [base, chooseBase] = useGitBase(workspace?.dir ?? '');
   const read = useCallback(
     () =>
-      Promise.all([api.workspaceGit(), api.workspaceBranch(base || undefined)])
+      Promise.all([api.workspaceGit(dir), api.workspaceBranch(base || undefined, dir)])
         .then(([g, b]) => {
           setState(g);
           setBranch(b);
           setErr('');
         })
         .catch((e: unknown) => setErr((e as Error).message)),
-    [base],
+    [base, dir],
   );
   useEffect(() => {
     setState(null);
     setBranch(null);
     if (workspace?.ok) void read();
   }, [read, workspace?.ok, workspace?.dir]);
-  usePoll(read, 5_000, !!workspace?.ok);
+  useEffect(() => {
+    if (visible) void read();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [again, visible]);
+  usePoll(read, 5_000, !!workspace?.ok && visible);
 
   const toggle = (id: string): void => setShut((s) => (s.has(id) ? new Set([...s].filter((x) => x !== id)) : new Set([...s, id])));
   const openCommit = (sha: string): void => {
@@ -249,7 +388,7 @@ function GitView({ workspace, onOpen, onOpenFolder, grip }: { workspace: Workspa
     setOpened(sha);
     if (!commitFiles.has(sha)) {
       api
-        .workspaceCommit(sha)
+        .workspaceCommit(sha, dir)
         .then((c) => setCommitFiles((m) => new Map(m).set(sha, c.files)))
         .catch((e: unknown) => setCommitFiles((m) => new Map(m).set(sha, (e as Error).message)));
     }
@@ -262,7 +401,7 @@ function GitView({ workspace, onOpen, onOpenFolder, grip }: { workspace: Workspa
     setStaging(true);
     setStageErr('');
     api
-      .gitStage(how, which)
+      .gitStage(how, which, dir)
       .then(setState)
       .catch((e: unknown) => setStageErr((e as Error).message))
       .finally(() => setStaging(false));
@@ -334,18 +473,8 @@ function GitView({ workspace, onOpen, onOpenFolder, grip }: { workspace: Workspa
   );
 
   return (
-    <div className="wb-tree">
-      <Head title={t('git.title')} grip={grip}>
-        <button type="button" className="wb-icon-btn" onClick={() => void read()} title={t('git.refresh')} aria-label={t('git.refresh')} disabled={!workspace?.ok}>
-          ↻
-        </button>
-      </Head>
-      {!workspace?.ok ? (
-        <div className="wb-pad">
-          <p className="muted small">{t('git.noFolder')}</p>
-          <button type="button" onClick={onOpenFolder}>{t('chat.openFolder')}</button>
-        </div>
-      ) : err ? (
+    <>
+      {err ? (
         <p className="err small wb-pad">{err}</p>
       ) : !state ? (
         <p className="muted small wb-pad">{t('wb.loading')}</p>
@@ -353,11 +482,11 @@ function GitView({ workspace, onOpen, onOpenFolder, grip }: { workspace: Workspa
         <p className="muted small wb-pad">{t('git.notRepo')}</p>
       ) : (
         <>
-          <p className="small wb-pad wb-git-branch">
+          {(!named || state.upstream) && <p className="small wb-pad wb-git-branch">
             <BranchIcon /> <strong>{state.branch ?? 'HEAD'}</strong>
             {state.upstream && <span className="muted"> · {t('git.upstream', { name: state.upstream.name, ahead: state.upstream.ahead, behind: state.upstream.behind })}</span>}
-          </p>
-          <GitActions state={state} onChanged={() => void read()} onOpen={onOpen} />
+          </p>}
+          <GitActions dir={dir} state={state} onChanged={() => void read()} onOpen={onOpen} />
           {stageErr && (
             <p className="err small wb-pad" role="alert">
               {stageErr}
@@ -425,6 +554,6 @@ function GitView({ workspace, onOpen, onOpenFolder, grip }: { workspace: Workspa
           {state.moreCommits && <p className="muted small wb-pad">{t('git.more', { n: state.commits.length })}</p>}
         </>
       )}
-    </div>
+    </>
   );
 }

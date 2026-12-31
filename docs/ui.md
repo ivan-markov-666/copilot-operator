@@ -87,6 +87,12 @@ them as they were, and is kept as the record of why the runner does what it does
 | Chat (right) | the conversation, as it happens | a message is a task run in the open folder; "Plan mode" asks for a plan first, approved in the conversation; "Pause", which becomes "Continue" (the work holds at its next message or command; the time held does not count against the time limit); Stop; "New chat"; go back to before a message |
 | Status bar | the folder and its branch, what is running, commands or plans waiting for an answer, the model | shows the running conversation in the chat; brings the waiting card into view |
 
+**Several projects** (2026-12-31): the projects of Settings are side by side in the explorer, each folded or not under
+its name. "+" adds a folder beside them (it joins Settings → Projects); "Work here" makes one the project new
+conversations work in. Each one that may be changed has its own changes, commit and push in the Git view; one for
+reference only is read, not changed, and has no git there. Search, "Go to File", the queue and "New branch from main"
+are the open project's. A conversation keeps the folder it was begun in, and says so when another one is open.
+
 **The chat** (2026-10-17, "like Windsurf"): the right panel is the chat of the open project folder (Settings →
 project folder; "Open a folder" in the explorer changes it), not of a task. A message is sent to Copilot; the
 commands it answers with run in the folder and their output goes back, round after round, until it says it is

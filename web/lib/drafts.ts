@@ -16,7 +16,7 @@ const DRAFTS_KEY = 'cop.drafts.v1';
 const TABS_KEY = 'cop.tabs.v1';
 
 export type Draft = { text: string; version?: string; at: string };
-export type KeptTab = { kind: 'file'; path: string; preview?: boolean };
+export type KeptTab = { kind: 'file'; path: string; /** Another project of Settings than the folder's own. */ dir?: string; preview?: boolean };
 type Drafts = Record<string, Record<string, Draft>>;
 type Tabs = Record<string, { tabs: KeptTab[]; active: string }>;
 

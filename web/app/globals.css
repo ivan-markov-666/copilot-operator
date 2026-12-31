@@ -1020,6 +1020,17 @@ button.linkish:hover { text-decoration: underline; }
 .wb-filter { padding: 2px 10px 6px; }
 .wb-filter input { width: 100%; padding: 4px 8px; font-size: calc(13px * var(--scale)); }
 .wb-pad { padding: 6px 10px; margin: 0; }
+/* Several projects in the tree and the Git view (2026-12-31), each under its name. */
+.wb-project { border-top: 1px solid var(--line); padding-bottom: 4px; }
+.wb-project-head { display: flex; align-items: center; gap: 6px; padding-inline-end: 8px; background: var(--bg-tint); }
+.wb-project.active > .wb-project-head { box-shadow: inset 2px 0 0 var(--accent); }
+.wb-project-name { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; flex: 1; min-width: 0; padding: 5px 10px; border: 0; border-radius: 0; background: none; color: var(--ink); font: inherit; font-size: calc(13px * var(--scale)); text-align: start; cursor: var(--cur-pointer); overflow-wrap: anywhere; }
+.wb-project-branch { overflow-wrap: anywhere; }
+.wb-project-tag { flex: none; padding: 1px 6px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: calc(11px * var(--scale)); }
+.wb-project-tag.here { border-color: var(--accent); color: var(--ink); }
+.wb-project-work { flex: none; }
+.wb-tab-project { margin-inline-start: 4px; }
+.cs-elsewhere { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 6px; overflow-wrap: anywhere; }
 .wb-tree-list, .wb-tree-list ul, .wb-commits, .wb-problems { list-style: none; margin: 0; padding: 0; }
 .wb-tree-list ul { padding-left: 14px; }
 .wb-row { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding: 3px 10px; border: 0; border-radius: 0; background: none; color: var(--ink); text-align: left; font: inherit; font-size: calc(13.5px * var(--scale)); cursor: var(--cur-pointer); }

@@ -13,6 +13,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type GitHookChoice, type GitOp, type WorkspaceGit } from '../../lib/api';
+import { folderKey } from '../../lib/drafts';
 import { usePoll } from '../../lib/usePoll';
 import { useT } from '../../lib/i18n';
 import type { Key } from '../../lib/lang/types';
@@ -39,7 +40,7 @@ const keep = (key: string, value: string): void => {
   }
 };
 
-export function GitActions({ state, onChanged, onOpen }: { state: WorkspaceGit; onChanged: () => void; onOpen: (tab: Tab) => void }) {
+export function GitActions({ dir: at, state, onChanged, onOpen }: { /** Another project of Settings than the open one. */ dir?: string; state: WorkspaceGit; onChanged: () => void; onOpen: (tab: Tab) => void }) {
   const { t } = useT();
   const [message, setMessage] = useState('');
   const [op, setOp] = useState<GitOp | null>(null);
@@ -50,6 +51,7 @@ export function GitActions({ state, onChanged, onOpen }: { state: WorkspaceGit; 
   const changedNow = useRef(onChanged);
   changedNow.current = onChanged;
   const dir = state.dir;
+  const boxId = at ? `wb-git-message:${folderKey(at)}` : 'wb-git-message';
   useEffect(() => {
     setMessage(read(draftKey(dir)));
   }, [dir]);
@@ -66,7 +68,8 @@ export function GitActions({ state, onChanged, onOpen }: { state: WorkspaceGit; 
       api
         .gitOp()
         .then(({ op: now }) => {
-          if (!now || now.id === read(SEEN_KEY)) return setOp(null);
+          // One that is another project's is shown under that one (2026-12-31).
+          if (!now || now.id === read(SEEN_KEY) || folderKey(now.dir) !== folderKey(dir)) return setOp(null);
           setOp(now);
           // Ended since it was last read: the view reads the folder again, and a commit made empties the message.
           if (now.state !== 'running' && ended.current !== now.id) {
@@ -102,8 +105,8 @@ export function GitActions({ state, onChanged, onOpen }: { state: WorkspaceGit; 
       .catch((e: unknown) => setProblem((e as Error).message))
       .finally(() => setStarting(false));
   };
-  const commit = (choice: GitHookChoice = {}, text = message, everything = all): void => start(() => api.gitCommit(text, everything, choice));
-  const push = (choice: GitHookChoice = {}): void => start(() => api.gitPush(choice));
+  const commit = (choice: GitHookChoice = {}, text = message, everything = all): void => start(() => api.gitCommit(text, everything, choice, at));
+  const push = (choice: GitHookChoice = {}): void => start(() => api.gitPush(choice, at));
   /** The same commit or push again, as the operator chose about the hooks. */
   const again = (o: GitOp, choice: GitHookChoice): void => (o.kind === 'commit' ? commit(choice, o.message ?? message, o.all ?? all) : push(choice));
   const dismiss = (): void => {
@@ -117,9 +120,9 @@ export function GitActions({ state, onChanged, onOpen }: { state: WorkspaceGit; 
 
   return (
     <div className="wb-git-actions">
-      <label htmlFor="wb-git-message" className="sr-only">{t('git.message')}</label>
+      <label htmlFor={boxId} className="sr-only">{t('git.message')}</label>
       <textarea
-        id="wb-git-message"
+        id={boxId}
         className="wb-git-message"
         rows={2}
         value={message}
@@ -150,13 +153,13 @@ export function GitActions({ state, onChanged, onOpen }: { state: WorkspaceGit; 
           {problem}
         </p>
       )}
-      {op && <OpResult op={op} onAgain={again} onDismiss={dismiss} onOpen={onOpen} onIdentity={(o) => again(o, {})} />}
+      {op && <OpResult op={op} onAgain={again} onDismiss={dismiss} onOpen={onOpen} onIdentity={(o) => again(o, {})} dir={at} />}
     </div>
   );
 }
 
 /** A commit or push: running, done, refused with why, or waiting for the operator about the project's hooks. */
-function OpResult({ op, onAgain, onDismiss, onOpen, onIdentity }: { op: GitOp; onAgain: (op: GitOp, choice: GitHookChoice) => void; onDismiss: () => void; onOpen: (tab: Tab) => void; onIdentity: (op: GitOp) => void }) {
+function OpResult({ op, dir, onAgain, onDismiss, onOpen, onIdentity }: { op: GitOp; dir?: string; onAgain: (op: GitOp, choice: GitHookChoice) => void; onDismiss: () => void; onOpen: (tab: Tab) => void; onIdentity: (op: GitOp) => void }) {
   const { t } = useT();
   const target = op.target ?? '';
   const short = (op.commit ?? '').slice(0, 8);
@@ -219,7 +222,7 @@ function OpResult({ op, onAgain, onDismiss, onOpen, onIdentity }: { op: GitOp; o
           </div>
         </>
       )}
-      {op.state === 'failed' && op.cause === 'identity' && op.kind === 'commit' && <IdentityForm onSaved={() => onIdentity(op)} />}
+      {op.state === 'failed' && op.cause === 'identity' && op.kind === 'commit' && <IdentityForm dir={dir} onSaved={() => onIdentity(op)} />}
       {op.state === 'failed' && op.cause === 'hook' && (
         <div className="wb-git-buttons">
           <button type="button" onClick={() => onAgain(op, { hooks: 'skip' })} title={t('git.hooks.skipWhy')}>
@@ -241,7 +244,7 @@ function OpResult({ op, onAgain, onDismiss, onOpen, onIdentity }: { op: GitOp; o
 }
 
 /** The operator's name and e-mail for git, which a first commit asks for: saved, and the commit made again. */
-function IdentityForm({ onSaved }: { onSaved: () => void }) {
+function IdentityForm({ dir, onSaved }: { dir?: string; onSaved: () => void }) {
   const { t } = useT();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -250,13 +253,13 @@ function IdentityForm({ onSaved }: { onSaved: () => void }) {
   const [saving, setSaving] = useState(false);
   useEffect(() => {
     api
-      .gitIdentity()
+      .gitIdentity(dir)
       .then((i) => {
         setName((n) => n || i.name);
         setEmail((e) => e || i.email);
       })
       .catch(() => undefined);
-  }, []);
+  }, [dir]);
   return (
     <form
       className="wb-git-identity"
@@ -265,7 +268,7 @@ function IdentityForm({ onSaved }: { onSaved: () => void }) {
         setProblem('');
         setSaving(true);
         api
-          .setGitIdentity(name, email, global)
+          .setGitIdentity(name, email, global, dir)
           .then(onSaved)
           .catch((err: unknown) => setProblem((err as Error).message))
           .finally(() => setSaving(false));

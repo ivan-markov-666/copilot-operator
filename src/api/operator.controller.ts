@@ -351,9 +351,21 @@ export class OperatorController {
     return this.ops.workspace().catch(fail);
   }
 
+  /** The projects of Settings side by side, for the tree and the Git view (2026-12-31); and one more added to them. */
+  @Get('workspace/projects')
+  workspaceProjects(): Promise<unknown> {
+    return this.ops.workspaceProjects().catch(fail);
+  }
+
+  @Post('workspace/projects')
+  addWorkspaceProject(@Body() body: { dir?: unknown } = {}): Promise<unknown> {
+    if (typeof body?.dir !== 'string' || !body.dir.trim()) throw new BadRequestException('dir is required');
+    return this.ops.addWorkspaceProject(body.dir).catch(fail);
+  }
+
   @Get('workspace/files')
-  workspaceFiles(): Promise<unknown> {
-    return this.ops.workspaceFiles().catch(fail);
+  workspaceFiles(@Query('dir') dir?: string): Promise<unknown> {
+    return this.ops.workspaceFiles(dir || undefined).catch(fail);
   }
 
   /** The folder's code searched, as VS Code's Search view (2026-10-21): the text, and its options as 1 or nothing. */
@@ -372,9 +384,9 @@ export class OperatorController {
 
   /** A picture of the folder, for a Markdown preview (2026-10-21). Served so it can only be shown, never run. */
   @Get('workspace/raw')
-  async workspaceRaw(@Query('path') path: string | undefined, @Res() res: Response): Promise<void> {
+  async workspaceRaw(@Query('path') path: string | undefined, @Query('dir') dir: string | undefined, @Res() res: Response): Promise<void> {
     if (!path) throw new BadRequestException('path is required');
-    const r = await this.ops.workspaceRaw(path).catch(fail);
+    const r = await this.ops.workspaceRaw(path, dir || undefined).catch(fail);
     res.setHeader('Content-Type', r.type);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox");
@@ -421,8 +433,8 @@ export class OperatorController {
   }
 
   @Get('workspace/git')
-  workspaceGit(): Promise<unknown> {
-    return this.ops.workspaceGit().catch(fail);
+  workspaceGit(@Query('dir') dir?: string): Promise<unknown> {
+    return this.ops.workspaceGit(dir || undefined).catch(fail);
   }
 
   /**
@@ -443,14 +455,14 @@ export class OperatorController {
 
   /** Everything the branch changed against `base` (a branch of the list it gives), as a pull request shows it. Read-only. */
   @Get('workspace/git/branch')
-  workspaceBranch(@Query('base') base?: string): Promise<unknown> {
-    return this.ops.workspaceBranch(base || undefined).catch(fail);
+  workspaceBranch(@Query('base') base?: string, @Query('dir') dir?: string): Promise<unknown> {
+    return this.ops.workspaceBranch(base || undefined, dir || undefined).catch(fail);
   }
 
   /** The two numbers on the Git button: files not committed, and files on this branch against `base`. Read-only. */
   @Get('workspace/git/counts')
-  workspaceGitCounts(@Query('base') base?: string): Promise<unknown> {
-    return this.ops.workspaceGitCounts(base || undefined).catch(fail);
+  workspaceGitCounts(@Query('base') base?: string, @Query('dir') dir?: string): Promise<unknown> {
+    return this.ops.workspaceGitCounts(base || undefined, dir || undefined).catch(fail);
   }
 
   /**
@@ -461,23 +473,23 @@ export class OperatorController {
    * queue or another commit or push is at work in the folder.
    */
   @Post('workspace/git/stage')
-  gitStage(@Body() body: { paths?: unknown; all?: unknown } = {}): Promise<unknown> {
-    return this.ops.gitStage('stage', stagedWhich(body)).catch(fail);
+  gitStage(@Body() body: { paths?: unknown; all?: unknown } = {}, @Query('dir') dir?: string): Promise<unknown> {
+    return this.ops.gitStage('stage', stagedWhich(body), dir || undefined).catch(fail);
   }
 
   @Post('workspace/git/unstage')
-  gitUnstage(@Body() body: { paths?: unknown; all?: unknown } = {}): Promise<unknown> {
-    return this.ops.gitStage('unstage', stagedWhich(body)).catch(fail);
+  gitUnstage(@Body() body: { paths?: unknown; all?: unknown } = {}, @Query('dir') dir?: string): Promise<unknown> {
+    return this.ops.gitStage('unstage', stagedWhich(body), dir || undefined).catch(fail);
   }
 
   @Post('workspace/git/commit')
-  gitCommit(@Body() body: { message?: unknown; all?: unknown; hooks?: unknown; trust?: unknown } = {}): Promise<unknown> {
-    return this.ops.gitCommit(body ?? {}).catch(fail);
+  gitCommit(@Body() body: { message?: unknown; all?: unknown; hooks?: unknown; trust?: unknown } = {}, @Query('dir') dir?: string): Promise<unknown> {
+    return this.ops.gitCommit(body ?? {}, dir || undefined).catch(fail);
   }
 
   @Post('workspace/git/push')
-  gitPush(@Body() body: { hooks?: unknown; trust?: unknown } = {}): Promise<unknown> {
-    return this.ops.gitPush(body ?? {}).catch(fail);
+  gitPush(@Body() body: { hooks?: unknown; trust?: unknown } = {}, @Query('dir') dir?: string): Promise<unknown> {
+    return this.ops.gitPush(body ?? {}, dir || undefined).catch(fail);
   }
 
   /** The commit or push running now, or the last one: `{ op: null }` before the first. */
@@ -488,28 +500,28 @@ export class OperatorController {
 
   /** The operator's name and e-mail as git has them; and set, here (`global` false) or for every repository. */
   @Get('workspace/git/identity')
-  gitIdentity(): Promise<unknown> {
-    return this.ops.gitIdentity().catch(fail);
+  gitIdentity(@Query('dir') dir?: string): Promise<unknown> {
+    return this.ops.gitIdentity(dir || undefined).catch(fail);
   }
 
   @Put('workspace/git/identity')
-  setGitIdentity(@Body() body: { name?: unknown; email?: unknown; global?: unknown } = {}): Promise<unknown> {
-    return this.ops.setGitIdentity(body ?? {}).catch(fail);
+  setGitIdentity(@Body() body: { name?: unknown; email?: unknown; global?: unknown } = {}, @Query('dir') dir?: string): Promise<unknown> {
+    return this.ops.setGitIdentity(body ?? {}, dir || undefined).catch(fail);
   }
 
   @Get('workspace/git/commit')
-  workspaceCommit(@Query('sha') sha?: string): Promise<unknown> {
+  workspaceCommit(@Query('sha') sha?: string, @Query('dir') dir?: string): Promise<unknown> {
     if (!sha) throw new BadRequestException('sha is required');
-    return this.ops.workspaceCommit(sha).catch(fail);
+    return this.ops.workspaceCommit(sha, dir || undefined).catch(fail);
   }
 
   /** A file of those lists, its two versions: `area` staged, changes, commit (with `commit`) or branch (`commit`: the base). */
   @Get('workspace/git/file')
-  workspaceGitFile(@Query('area') area?: string, @Query('path') path?: string, @Query('commit') commit?: string): Promise<unknown> {
+  workspaceGitFile(@Query('area') area?: string, @Query('path') path?: string, @Query('commit') commit?: string, @Query('dir') dir?: string): Promise<unknown> {
     if (!path) throw new BadRequestException('path is required');
     if (area !== 'staged' && area !== 'changes' && area !== 'commit' && area !== 'branch') throw new BadRequestException('area must be staged, changes, commit or branch');
     if (area === 'commit' && !commit) throw new BadRequestException('commit is required');
-    return this.ops.workspaceGitFile(area, path, commit).catch(fail);
+    return this.ops.workspaceGitFile(area, path, commit, dir || undefined).catch(fail);
   }
 
   /** The chat's conversations, newest first. */

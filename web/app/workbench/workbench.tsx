@@ -13,10 +13,10 @@
 import { Fragment, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { api, type Approval, type GitArea, type GitCounts, type Session, type Task, type Workspace } from '../../lib/api';
-import { useGitBase } from '../../lib/gitBase';
+import { api, type Approval, type GitArea, type GitCounts, type Session, type Task, type Workspace, type WorkspaceProject } from '../../lib/api';
+import { baseOf, useGitBase } from '../../lib/gitBase';
 import { usePoll } from '../../lib/usePoll';
-import { discardDraft, hasUnkept, keepTabs, readTabs } from '../../lib/drafts';
+import { discardDraft, folderKey, hasUnkept, keepTabs, readTabs } from '../../lib/drafts';
 import { useT } from '../../lib/i18n';
 import { NavPair } from '../nav';
 import { Explorer } from './explorer';
@@ -41,6 +41,8 @@ export type Tab = (
   /** A file of the open folder's git, its two versions side by side (see gitDiff.tsx). */
   | { kind: 'diff'; area: GitArea; path: string; commit?: string }
 ) & {
+  /** The project it is in, when not the open one (2026-12-31): the same path of two projects is two tabs. */
+  dir?: string;
   /**
    * A preview, as VS Code opens a file with one click (operator, 2026-10-29: from Git, then from the files, the search
    * and Go to File): its name in italics, its place taken by the next file opened that way; a double click on the tab
@@ -51,7 +53,9 @@ export type Tab = (
 export type SideView = 'files' | 'search' | 'commits';
 export type BottomTab = 'terminal' | 'problems' | 'output';
 
-const tabKey = (t: Tab): string => (t.kind === 'diff' ? `d:${t.area}:${t.commit ?? ''}:${t.path}` : `f:${t.path}`);
+const tabKey = (t: Tab): string => `${t.dir ? `${folderKey(t.dir)}|` : ''}${t.kind === 'diff' ? `d:${t.area}:${t.commit ?? ''}:${t.path}` : `f:${t.path}`}`;
+/** A file of a project, as the edits not saved are listed. */
+const fileKey = (dir: string, path: string): string => `${folderKey(dir)}|${path}`;
 
 /** Kept in this browser: which panels are open and how big they are. Read with care: storage may be refused. */
 /**
@@ -90,6 +94,10 @@ function WorkbenchInner() {
   const [problem, setProblem] = useState('');
   /** The open project folder: what the chat works on and the Files view shows. */
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
+  /** The projects of Settings, side by side in the tree and the Git view (operator, 2026-12-31). */
+  const [projects, setProjects] = useState<WorkspaceProject[] | null>(null);
+  const openNow = useRef('');
+  openNow.current = workspace?.ok ? workspace.dir : '';
   /** The chat's latest message, which the panel under the editor follows; 'new' on a new chat. */
   const [chatTurn, setChatTurn] = useState<ChatTurn>(null);
   const [bottomTab, setBottomTab] = useState<BottomTab>('terminal');
@@ -101,14 +109,16 @@ function WorkbenchInner() {
   const [showThread, setShowThread] = useState<{ id: string; n: number } | null>(null);
   /** The files open in the editor with edits not saved yet: marked on their tab, and asked about on closing. */
   const [unsaved, setUnsaved] = useState<Set<string>>(new Set());
-  const onDirty = useCallback((path: string, dirty: boolean) => {
+  const onDirty = useCallback((path: string, dirty: boolean, dir: string) => {
+    const mine = (x: Tab): boolean => x.kind === 'file' && x.path === path && folderKey(x.dir ?? openNow.current) === folderKey(dir);
+    const key = fileKey(dir, path);
     // A file changed in its tab is kept, as VS Code keeps a preview that is edited.
-    if (dirty) setTabs((all) => (all.some((x) => x.kind === 'file' && x.path === path && x.preview) ? all.map((x) => (x.kind === 'file' && x.path === path ? { ...x, preview: false } : x)) : all));
+    if (dirty) setTabs((all) => (all.some((x) => mine(x) && x.preview) ? all.map((x) => (mine(x) ? { ...x, preview: false } : x)) : all));
     setUnsaved((u) => {
-      if (u.has(path) === dirty) return u;
+      if (u.has(key) === dirty) return u;
       const n = new Set(u);
-      if (dirty) n.add(path);
-      else n.delete(path);
+      if (dirty) n.add(key);
+      else n.delete(key);
       return n;
     });
   }, []);
@@ -123,7 +133,16 @@ function WorkbenchInner() {
     [],
   );
   usePoll(load, 3000);
-  const readWorkspace = useCallback(() => api.workspace().then(setWorkspace).catch(() => undefined), []);
+  const readWorkspace = useCallback(
+    () =>
+      Promise.all([api.workspace(), api.workspaceProjects().catch(() => null)])
+        .then(([w, p]) => {
+          setWorkspace(w);
+          if (p) setProjects(p);
+        })
+        .catch(() => undefined),
+    [],
+  );
   usePoll(readWorkspace, 10_000);
   /*
    * The tabs are the folder's they were opened in (second bug hunt, 2026-11-19): kept in this browser by folder, with
@@ -143,7 +162,7 @@ function WorkbenchInner() {
   }, [openDir, tabsDir]);
   useEffect(() => {
     if (!tabsDir) return;
-    keepTabs(tabsDir, tabs.filter((x): x is Tab & { kind: 'file' } => x.kind === 'file').map((x) => ({ kind: 'file', path: x.path, ...(x.preview ? { preview: true } : {}) })), active);
+    keepTabs(tabsDir, tabs.filter((x): x is Tab & { kind: 'file' } => x.kind === 'file').map((x) => ({ kind: 'file', path: x.path, ...(x.dir ? { dir: x.dir } : {}), ...(x.preview ? { preview: true } : {}) })), active);
   }, [tabsDir, tabs, active]);
   // An edit this browser could not keep: the page asks before it is left (a reload, the tab closed, an address typed).
   useEffect(() => {
@@ -175,6 +194,35 @@ function WorkbenchInner() {
     document.addEventListener('click', onClick, true);
     return () => document.removeEventListener('click', onClick, true);
   }, [router, t]);
+  /** "Add a folder": one more project beside the ones there, in the tree and in Settings; none is replaced (2026-12-31). */
+  const addFolder = useCallback(async () => {
+    try {
+      const pick = await api.browseFolder(workspace?.dir || undefined);
+      if (!pick.ok) {
+        if (pick.reason) setProblem(pick.reason);
+        return;
+      }
+      await api.addWorkspaceProject(pick.path);
+      setProblem('');
+      await readWorkspace();
+    } catch (e) {
+      setProblem((e as Error).message);
+    }
+  }, [workspace?.dir, readWorkspace]);
+  /** "Work here": new conversations work in this project of the tree; the one before stays beside it. */
+  const workHere = useCallback(
+    async (dir: string) => {
+      try {
+        if (hasUnkept() && !(await confirmDialog(t('ed.leaveUnkept')))) return;
+        await api.openProjectFolder(dir);
+        setProblem('');
+        await readWorkspace();
+      } catch (e) {
+        setProblem((e as Error).message);
+      }
+    },
+    [readWorkspace, t],
+  );
   /** "Open a folder": the machine's folder dialog, and the folder kept as the project in Settings. */
   const openFolder = useCallback(async () => {
     try {
@@ -206,7 +254,10 @@ function WorkbenchInner() {
    * A tab opened, or brought to the front. A preview takes the place of the one there is (there is only ever one), or
    * comes last; a tab opened to be kept stays, and keeps one already open as a preview.
    */
-  const open = useCallback((tab: Tab) => {
+  const open = useCallback((asked: Tab) => {
+    // A file of the open project says no project: one tab, whichever way it was opened.
+    const { dir: from, ...bare } = asked;
+    const tab = (from && folderKey(from) !== folderKey(openNow.current) ? asked : bare) as Tab;
     const key = tabKey(tab);
     setTabs((all) => {
       const i = all.findIndex((x) => tabKey(x) === key);
@@ -218,7 +269,7 @@ function WorkbenchInner() {
     setActive(key);
   }, []);
   /** The file the Files view is asked to show: expanded to, marked and scrolled into view. */
-  const [reveal, setReveal] = useState<{ path: string; n: number } | null>(null);
+  const [reveal, setReveal] = useState<{ path: string; n: number; dir?: string } | null>(null);
   /** Go to File (Ctrl+P) open, the line a file was opened at, and the Search view's box asked to take the keys. */
   const [quickOpen, setQuickOpen] = useState(false);
   const [goTo, setGoTo] = useState<(GoTo & { path: string }) | null>(null);
@@ -238,10 +289,11 @@ function WorkbenchInner() {
   };
   const close = async (key: string) => {
     const tab = tabs.find((x) => tabKey(x) === key);
-    if (tab?.kind === 'file' && unsaved.has(tab.path)) {
+    const tabDir = tab?.dir ?? tabsDir ?? '';
+    if (tab?.kind === 'file' && unsaved.has(fileKey(tabDir, tab.path))) {
       if (!(await confirmDialog(t('ed.closeUnsaved', { name: tab.path.split('/').pop() ?? tab.path })))) return;
-      onDirty(tab.path, false);
-      if (tabsDir) discardDraft(tabsDir, tab.path);
+      onDirty(tab.path, false, tabDir);
+      if (tabDir) discardDraft(tabDir, tab.path);
     }
     setTabs((all) => {
       const i = all.findIndex((x) => tabKey(x) === key);
@@ -251,6 +303,7 @@ function WorkbenchInner() {
     });
   };
 
+  const projectOf = (dir: string): WorkspaceProject | undefined => projects?.find((p) => folderKey(p.dir) === folderKey(dir));
   const activeTab = tabs.find((x) => tabKey(x) === active);
   // The panel follows the chat: its conversation's latest message; on a new chat, nothing yet (2026-10-19).
   const chatSession = chatTurn && chatTurn !== 'new' ? sessions?.find((x) => x.id === chatTurn.sessionId) : undefined;
@@ -264,7 +317,7 @@ function WorkbenchInner() {
     setTabs((all) => all.map((x) => (tabKey(x) === key && x.preview ? { ...x, preview: false } : x)));
     setSide('files');
     setL({ sideOpen: true });
-    setReveal((r) => ({ path: tab.path, n: (r?.n ?? 0) + 1 }));
+    setReveal((r) => ({ path: tab.path, ...(tab.dir ? { dir: tab.dir } : {}), n: (r?.n ?? 0) + 1 }));
   };
   const toChat = () => {
     setL({ chatOpen: true });
@@ -444,7 +497,7 @@ function WorkbenchInner() {
         <div className="wb-side-view" hidden={side !== 'search'}>
           <SearchView onOpen={openAt} grip={side === 'search' ? grip('side', t('wb.explorer')) : undefined} focusAsk={searchAsk} />
         </div>
-        {side !== 'search' && <Explorer view={side} onOpen={open} reveal={reveal} workspace={workspace} onOpenFolder={() => void openFolder()} grip={grip('side', t('wb.explorer'))} />}
+        {side !== 'search' && <Explorer view={side} onOpen={open} reveal={reveal} workspace={workspace} projects={projects} onOpenFolder={() => void openFolder()} onAddFolder={() => void addFolder()} onWorkHere={(dir) => void workHere(dir)} grip={grip('side', t('wb.explorer'))} />}
       </aside>
     ),
     center: (
@@ -454,6 +507,8 @@ function WorkbenchInner() {
             {tabs.length === 0 && <span className="muted small wb-tabs-empty">{t('wb.noTabs')}</span>}
             {tabs.map((tab) => {
               const key = tabKey(tab);
+              const from = tab.dir ? projectOf(tab.dir)?.name ?? tab.dir : '';
+              const where = from ? `${from} · ${tab.path}` : tab.path;
               const label =
                 tab.kind === 'diff'
                   ? `${tab.path.split('/').pop()} (${tab.area === 'commit' ? (tab.commit ?? '').slice(0, 7) : tab.area === 'branch' ? `⎇ ${tab.commit ?? ''}` : t(tab.area === 'staged' ? 'git.index' : 'git.workingTree')})`
@@ -466,11 +521,12 @@ function WorkbenchInner() {
                     aria-selected={key === active}
                     onClick={() => setActive(key)}
                     onDoubleClick={() => keepAndReveal(key)}
-                    title={tab.preview ? `${tab.path} · ${t('wb.previewHint')}` : tab.path}
+                    title={tab.preview ? `${where} · ${t('wb.previewHint')}` : where}
                   >
                     {tab.kind === 'diff' ? <span className="wb-ico" aria-hidden="true">±</span> : <FileIcon path={tab.path} />}
                     <span className="wb-tab-label">{label}</span>
-                    {tab.kind === 'file' && unsaved.has(tab.path) && (
+                    {from && <span className="muted small wb-tab-project">{from}</span>}
+                    {tab.kind === 'file' && unsaved.has(fileKey(tab.dir ?? tabsDir ?? '', tab.path)) && (
                       <span className="wb-unsaved" title={t('ed.unsaved')} aria-label={t('ed.unsaved')}>●</span>
                     )}
                   </button>
@@ -492,14 +548,14 @@ function WorkbenchInner() {
             {!activeTab ? (
               <Welcome workspace={workspace} problem={problem} />
             ) : activeTab.kind === 'diff' ? (
-              <GitDiff key={tabKey(activeTab)} area={activeTab.area} path={activeTab.path} commit={activeTab.commit} />
+              <GitDiff key={tabKey(activeTab)} dir={activeTab.dir} area={activeTab.area} path={activeTab.path} commit={activeTab.commit} />
             ) : null}
             {/* Every open file stays loaded, hidden when its tab is not in front: an edit not saved yet survives a change of tab. */}
             {tabsDir &&
               tabs.map((tab) =>
                 tab.kind === 'file' ? (
                   <div key={`${tabsDir}|${tabKey(tab)}`} className="wb-file-pane" hidden={tabKey(tab) !== active}>
-                    <FileView dir={tabsDir} path={tab.path} onDirty={onDirty} goTo={goTo?.path === tab.path ? goTo : undefined} onOpenFile={(p) => open({ kind: 'file', path: p })} />
+                    <FileView dir={tab.dir ?? tabsDir} path={tab.path} readOnly={!!tab.dir && !!projectOf(tab.dir)?.readOnly} onDirty={onDirty} goTo={!tab.dir && goTo?.path === tab.path ? goTo : undefined} onOpenFile={(p) => open({ kind: 'file', path: p, ...(tab.dir ? { dir: tab.dir } : {}) })} />
                   </div>
                 ) : null,
               )}
@@ -524,7 +580,7 @@ function WorkbenchInner() {
             workspace={workspace}
             composeAsk={composeAsk}
             showThread={showThread}
-            onOpenFile={(path) => open({ kind: 'file', path })}
+            onOpenFile={(path, dir) => open({ kind: 'file', path, ...(dir ? { dir } : {}) })}
             onOpenFolder={() => void openFolder()}
             onTurn={setChatTurn}
             onChange={() => void load()}
@@ -558,7 +614,7 @@ function WorkbenchInner() {
       </header>
 
       <div className={`wb-body${layout.sideOpen ? '' : ' no-side'}${layout.chatOpen ? '' : ' no-chat'}`}>
-        <ActivityBar side={side} sideOpen={layout.sideOpen} onSide={(v) => { if (v === side && layout.sideOpen) setL({ sideOpen: false }); else { setSide(v); setL({ sideOpen: true }); } }} chatOpen={layout.chatOpen} onChat={() => setL({ chatOpen: !layout.chatOpen })} workspace={workspace} />
+        <ActivityBar side={side} sideOpen={layout.sideOpen} onSide={(v) => { if (v === side && layout.sideOpen) setL({ sideOpen: false }); else { setSide(v); setL({ sideOpen: true }); } }} chatOpen={layout.chatOpen} onChat={() => setL({ chatOpen: !layout.chatOpen })} workspace={workspace} projects={projects} />
 
         {layout.order.map((a) => {
           const i = shown.indexOf(a);
@@ -576,7 +632,7 @@ function WorkbenchInner() {
       {palette && <Palette commands={commands} onClose={() => setPalette(false)} />}
       {quickOpen && (
         <QuickOpen
-          recent={tabs.filter((x) => x.kind === 'file').map((x) => x.path).reverse()}
+          recent={tabs.filter((x) => x.kind === 'file' && !x.dir).map((x) => x.path).reverse()}
           onOpen={(path, line) => (line ? openAt({ path, line }) : open({ kind: 'file', path, preview: true }))}
           onClose={() => setQuickOpen(false)}
         />
@@ -588,7 +644,7 @@ function WorkbenchInner() {
 const clamp = (n: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, n));
 
 /** The column of icons on the far left: the explorer's two views, the chat beside the work, and how the page looks. */
-function ActivityBar({ side, sideOpen, onSide, chatOpen, onChat, workspace }: { side: SideView; sideOpen: boolean; onSide: (v: SideView) => void; chatOpen: boolean; onChat: () => void; workspace: Workspace | null }) {
+function ActivityBar({ side, sideOpen, onSide, chatOpen, onChat, workspace, projects }: { side: SideView; sideOpen: boolean; onSide: (v: SideView) => void; chatOpen: boolean; onChat: () => void; workspace: Workspace | null; projects: WorkspaceProject[] | null }) {
   const { t } = useT();
   // `more`: what the button's numbers say, in its title and read after its name; the name itself stays the view's.
   const item = (v: SideView, label: string, icon: ReactNode, more?: { said: string; badges: ReactNode }) => (
@@ -619,14 +675,15 @@ function ActivityBar({ side, sideOpen, onSide, chatOpen, onChat, workspace }: { 
    */
   const ok = !!workspace?.ok;
   const [base] = useGitBase(ok ? workspace!.dir : '');
+  // What is not committed in the other projects that may be changed counts too; the branch's number is the open one's.
+  const besides = (projects ?? []).filter((p) => !p.active && !p.readOnly && p.ok).map((p) => p.dir).join('\n');
   const [counts, setCounts] = useState<GitCounts | null>(null);
   const readCounts = useCallback(
     () =>
-      api
-        .workspaceGitCounts(base || undefined)
-        .then(setCounts)
+      Promise.all([api.workspaceGitCounts(base || undefined), ...(besides ? besides.split('\n').map((dir) => api.workspaceGitCounts(baseOf(dir) || undefined, dir).catch(() => null)) : [])])
+        .then(([own, ...others]) => setCounts(own && { ...own, isRepo: own.isRepo || others.some((o) => o?.isRepo), uncommitted: own.uncommitted + others.reduce((n, o) => n + (o?.uncommitted ?? 0), 0) }))
         .catch(() => setCounts(null)),
-    [base],
+    [base, besides],
   );
   useEffect(() => {
     setCounts(null);

@@ -59,6 +59,8 @@ export type GitCause =
 /** A commit or a push of the operator's, as the Git view follows it. */
 export type GitOp = {
   id: string;
+  /** The folder it is in: the Git view shows it under that project (2026-12-31). */
+  dir: string;
   kind: 'commit' | 'push';
   /** `hooks`: waiting for the operator to say what to do about hooks that are not the project's own. */
   state: 'running' | 'done' | 'failed' | 'hooks';

@@ -28,7 +28,7 @@ type MdView = 'code' | 'split' | 'preview';
 const MD_VIEW_KEY = 'cop.md.view';
 
 /** `dir`: the folder the file was opened in — its edit is kept in this browser for it, and saved only there. */
-export function FileView({ dir, path, onDirty, goTo, onOpenFile }: { dir: string; path: string; onDirty?: (path: string, dirty: boolean) => void; goTo?: GoTo; onOpenFile?: (path: string) => void }) {
+export function FileView({ dir, path, readOnly, onDirty, goTo, onOpenFile }: { dir: string; path: string; /** In a project for reference only: read, not changed (2026-12-31). */ readOnly?: boolean; onDirty?: (path: string, dirty: boolean, dir: string) => void; goTo?: GoTo; onOpenFile?: (path: string) => void }) {
   const { t } = useT();
   const [file, setFile] = useState<WorkspaceFile | null>(null);
   const [text, showText] = useState('');
@@ -56,7 +56,7 @@ export function FileView({ dir, path, onDirty, goTo, onOpenFile }: { dir: string
   const [reset, setReset] = useState(0);
 
   const dirty = !!file && file.text !== null && text !== file.text;
-  useEffect(() => onDirty?.(path, dirty), [path, dirty, onDirty]);
+  useEffect(() => onDirty?.(path, dirty, dir), [path, dirty, dir, onDirty]);
 
   /**
    * The file as it is on disk now. Opened, an edit kept in this browser for it comes back over it, on the version it
@@ -250,7 +250,7 @@ export function FileView({ dir, path, onDirty, goTo, onOpenFile }: { dir: string
         <FileIcon path={path} />
         <span className="ed-path" title={file.path}>{file.path}</span>
         <span className={`small ${dirty ? 'ed-dirty' : 'muted'}`} role="status">
-          {dirty ? t('ed.unsaved') : said || t('ed.clean')}
+          {readOnly ? t('wb.referenceTag') : dirty ? t('ed.unsaved') : said || t('ed.clean')}
         </span>
         <span className="grow" />
         {isMarkdown && (
@@ -274,7 +274,7 @@ export function FileView({ dir, path, onDirty, goTo, onOpenFile }: { dir: string
         <button type="button" className="quiet small" disabled={!dirty || busy} onClick={() => { setText(file.text ?? ''); setReset((n) => n + 1); setSaid(''); }}>
           {t('ed.revert')}
         </button>
-        <button type="button" className="primary small" disabled={!dirty || busy} onClick={() => void save()} title="Ctrl+S">
+        <button type="button" className="primary small" disabled={!dirty || busy || readOnly} onClick={() => void save()} title="Ctrl+S">
           {t('ed.save')}
         </button>
       </div>
@@ -295,12 +295,14 @@ export function FileView({ dir, path, onDirty, goTo, onOpenFile }: { dir: string
         {view !== 'code' && (
           <div className="ed-preview">
             <ErrorBoundary resetKey={text}>
-              <MarkdownView text={text} path={path} onOpenFile={(p) => onOpenFile?.(p)} />
+              <MarkdownView text={text} path={path} project={dir} onOpenFile={(p) => onOpenFile?.(p)} />
             </ErrorBoundary>
           </div>
         )}
         {view !== 'preview' && (
           <CodeEditor
+            dir={dir}
+            readOnly={readOnly}
             path={path}
             value={text}
             language={lang}

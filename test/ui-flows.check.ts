@@ -34,7 +34,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Locator, type Page, type Route, type Response as PwResponse } from 'playwright';
-import { startHarness, waitFor, Tally, type Harness, type SessionView } from './support/harness.js';
+import { makeRepo, startHarness, waitFor, Tally, type Harness, type SessionView } from './support/harness.js';
 import { reply } from './support/fakeChat.js';
 import { setTransportFactory, type ChatTransport } from '../src/transport/chatTransport.js';
 import { dict } from '../web/lib/strings.js';
@@ -3141,6 +3141,96 @@ try {
     t.truthy('said, over the open file', (await said.textContent().catch(() => '') ?? '').includes('A folder dialog is already open.'), await said.count());
     await said.getByRole('button').click().catch(() => undefined);
     t.check('and closed at a press', await said.count(), 0);
+  });
+
+  /*
+   * Several projects side by side (operator, 2026-12-31): a second one added beside the first, a third for reference only;
+   * each its files in the tree and — those that may be changed — its git; the same file of two is two tabs, each saved
+   * in its own project. And the bug it came with: another project opened, the conversation on the screen went on in the
+   * folder before without a word.
+   */
+  await scenario('several projects: side by side in the tree and the Git view, and a conversation says which it works in', { execution: { mode: 'unattended', isolation: 'none-accepted' }, copilot: { defaultModel: 'Think deeper' } }, async (h, page, url) => {
+    const two = join(h.base, 'second');
+    const ref = join(h.base, 'manual');
+    for (const d of [two, ref]) {
+      mkdirSync(d, { recursive: true });
+      await makeRepo(d);
+    }
+    writeFileSync(join(h.repo, 'same.ts'), 'export const x = 1;\n');
+    writeFileSync(join(two, 'same.ts'), 'export const x = 2;\n');
+    writeFileSync(join(two, 'only-two.ts'), 'export {};\n');
+    writeFileSync(join(ref, 'read.ts'), 'export const r = 3;\n');
+    const settings = await h.call<{ raw: Record<string, Record<string, unknown> | undefined> }>('GET', '/settings');
+    await h.call('PUT', '/settings', { ...settings.raw, project: { ...(settings.raw.project ?? {}), others: [{ name: 'manual', rootDir: ref, level2: '', readOnly: true }] } });
+    await page.route('**/api/browse-folder', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, path: two }) }));
+    await page.goto(url('/'));
+    const section = (dir: string): Locator => page.locator(`.wb-side .wb-project[data-project="${dir.replace(/\\/g, '\\\\')}"]`);
+    await section(h.repo).getByRole('button', { name: 'same.ts' }).waitFor();
+    await page.getByRole('button', { name: en['wb.addFolder']!, exact: true }).click();
+    await section(two).waitFor();
+    const listed = await h.call<Array<{ dir: string; active: boolean; readOnly: boolean }>>('GET', '/workspace/projects');
+    t.check('added beside the first, none replaced; the one for reference last', [listed.filter((p) => p.active).map((p) => p.dir), listed.some((p) => p.dir === two && !p.readOnly), listed.at(-1)?.dir], [[h.repo], true, ref]);
+    t.check('the reference one says so and has no "Work here"', [await section(ref).locator('.wb-project-tag').textContent(), await section(ref).locator('.wb-project-work').count()], [en['wb.referenceTag'], 0]);
+
+    // The same file of two projects.
+    await section(two).locator('.wb-project-name').click();
+    await section(two).getByRole('button', { name: 'same.ts' }).dblclick();
+    const pane = page.locator('.wb-file-pane:not([hidden])');
+    t.check('the second project\'s own file opened', (await editorText(pane)).trim(), 'export const x = 2;');
+    await section(h.repo).getByRole('button', { name: 'same.ts' }).dblclick();
+    await page.waitForFunction(() => document.querySelectorAll('.wb-tab').length === 2);
+    t.check('and the first\'s in a tab of its own', (await editorText(pane)).trim(), 'export const x = 1;');
+    await page.locator('.wb-tab').filter({ hasText: 'second' }).getByRole('tab').click();
+    await pane.locator('.ed-monaco .view-lines').click();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('// two');
+    await page.locator('.wb-tab').filter({ hasText: 'second' }).locator('.wb-unsaved').waitFor();
+    t.check('only its own tab is marked as edited', await page.locator('.wb-unsaved').count(), 1);
+    await page.keyboard.press('Control+S');
+    await pane.locator('.ed-bar').getByText(en['ed.saved']!).waitFor();
+    t.check('saved in its own project only', [readFileSync(join(two, 'same.ts'), 'utf8'), readFileSync(join(h.repo, 'same.ts'), 'utf8')], ['export const x = 2;\n// two', 'export const x = 1;\n']);
+    await section(ref).locator('.wb-project-name').click();
+    await section(ref).getByRole('button', { name: 'read.ts' }).dblclick();
+    await editorText(pane);
+    t.check('a file for reference: said, and refused by the server too', [((await pane.locator('.ed-bar').textContent()) ?? '').includes(en['wb.referenceTag']!), (await h.raw('PUT', '/workspace/file', { path: 'read.ts', text: 'x', dir: ref })).status, (await h.raw('GET', `/workspace/files?dir=${encodeURIComponent(h.base)}`)).status], [true, 400, 400]);
+
+    // Git: each that may be changed, by itself.
+    await page.getByRole('button', { name: en['wb.viewCommits']!, exact: true }).click();
+    await section(two).locator('.wb-git-file').filter({ hasText: 'only-two.ts' }).first().waitFor();
+    await section(h.repo).locator('.wb-git-file').filter({ hasText: 'same.ts' }).first().waitFor();
+    t.check('the git of the two, not of the one for reference', [await page.locator('.wb-side .wb-project').count(), await section(ref).count(), await section(h.repo).locator('.wb-git-file').filter({ hasText: 'only-two.ts' }).count()], [2, 0, 0]);
+    await section(two).locator('.wb-git-message').fill('Second project');
+    await section(two).locator('.wb-git-buttons .primary').first().click();
+    await section(two).locator('.wb-git-op.s-done').waitFor({ timeout: 20_000 });
+    const subject = (dir: string): string => execFileSync('git', ['-C', dir, 'log', '-1', '--format=%s'], { encoding: 'utf8' }).trim();
+    t.check('committed in the second only, and said only there', [subject(two), subject(h.repo), await section(h.repo).locator('.wb-git-op').count()], ['Second project', 'initial', 0]);
+
+    if (process.env.COP_SHOT) await page.screenshot({ path: `${process.env.COP_SHOT}-git.png` });
+    // A conversation begun in the first, then "Work here" on the second.
+    const { threadId } = await h.call<{ threadId: string }>('POST', '/chat', { text: 'Say where you are.', model: 'Think deeper' });
+    h.chat.script(reply.steps("Set-Content -Path where.txt -Value 'first'"), reply.done('I wrote where.txt in the folder this conversation works in and read it back.'));
+    await h.call('POST', `/sessions/${threadId}/start`, { mode: 'unattended' });
+    await h.idle();
+    await page.evaluate((id) => localStorage.setItem('cop.chat.thread', id), threadId);
+    await page.reload();
+    await page.locator('.cs-body').getByText('I wrote where.txt').first().waitFor();
+    t.check('in its own project: nothing to say', await page.locator('.cs-elsewhere').count(), 0);
+    await section(two).locator('.wb-project-work').click();
+    await page.waitForFunction(() => (document.querySelector('#cs-thread') as HTMLSelectElement | null)?.value === '');
+    t.check('"Work here": the chat goes to a new conversation, both projects still there', [await section(h.repo).count(), await section(two).locator('.wb-project-tag.here').count()], [1, 1]);
+    await page.locator('#cs-thread').selectOption(threadId);
+    const said = page.locator('.cs-elsewhere');
+    await said.waitFor();
+    t.truthy('the older conversation says where it works, and the box names that folder', ((await said.textContent()) ?? '').includes(h.repo) && !((await page.locator('#cs-input').getAttribute('placeholder')) ?? '').includes('second'), await said.textContent());
+    if (process.env.COP_SHOT) await page.screenshot({ path: `${process.env.COP_SHOT}-tree.png` });
+    await said.getByRole('button').click();
+    await page.getByRole('checkbox', { name: en['chat.review']! }).uncheck();
+    h.chat.script(reply.steps("Set-Content -Path where.txt -Value 'second'"), reply.done('I wrote where.txt in the second project, where this conversation was begun.'));
+    await page.locator('#cs-input').fill('Say where you are.');
+    await page.locator('#cs-input').press('Enter');
+    await page.locator('.cs-body').getByText('I wrote where.txt in the second project').first().waitFor({ timeout: 40_000 });
+    await h.idle();
+    t.check('a new message runs in the project chosen', [readFileSync(join(two, 'where.txt'), 'utf8').trim(), readFileSync(join(h.repo, 'where.txt'), 'utf8').trim()], ['second', 'first']);
   });
 
   // Third hunt (2026-11-20): the same folder spelled another way — a slash at its end — lost its tabs and its edits.

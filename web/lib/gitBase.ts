@@ -11,7 +11,7 @@ const kept = new Map<string, string>();
 const listeners = new Set<() => void>();
 const keyOf = (dir: string): string => `cop.git.base:${dir}`;
 
-function baseOf(dir: string): string {
+export function baseOf(dir: string): string {
   const known = kept.get(dir);
   if (known !== undefined) return known;
   let saved = '';

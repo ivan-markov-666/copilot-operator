@@ -8,7 +8,7 @@
  */
 import { pageModelFor, sameModel } from '../transport/modelMatch.js';
 import { Injectable } from '@nestjs/common';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { isAbsolute, relative } from 'node:path';
 import { readFile as readFileText } from 'node:fs/promises';
 import { LocatorFailures, type LocatorFailure } from '../session/locatorFailures.js';
@@ -86,6 +86,8 @@ export type ProjectEntry = {
   readOnly: boolean;
 };
 
+/** A project of Settings as the workbench's tree shows it. */
+export type WorkspaceProject = WorkspaceInfo & { readOnly: boolean; active: boolean };
 export type ProjectDefault = ProjectEntry & { others: ProjectEntry[] };
 
 /**
@@ -1873,10 +1875,50 @@ export class OperatorService {
       : 'Git is pushing from the project folder (the Git view follows it): let it finish first.';
   }
 
-  /** The folder the Git view acts in, when nothing else is changing its git; else why not. */
-  private async gitFolder(): Promise<string> {
-    const ws = await this.workspace();
+  // --- several projects in the tree (operator, 2026-12-31) ----------------------------------------------------------
+
+  /**
+   * The projects of Settings as the tree and the Git view show them, side by side: the one the chat's new conversations
+   * work in (`active`), the others that may be changed, and the ones for reference only, each by its name.
+   */
+  async workspaceProjects(): Promise<WorkspaceProject[]> {
+    const p = (await this.settings.load()).project;
+    const all = [{ rootDir: p.rootDir, name: p.name, readOnly: p.readOnly === true, active: true }, ...p.others.map((o) => ({ rootDir: o.rootDir, name: o.name, readOnly: o.readOnly === true, active: false }))].filter((x) => x.rootDir?.trim());
+    const read = await Promise.all(all.map(async (x) => ({ ...(await workspaceInfo(x.rootDir, x.name ?? '')), readOnly: x.readOnly, active: x.active })));
+    return read.sort((a, b) => Number(a.readOnly && !a.active) - Number(b.readOnly && !b.active) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  }
+
+  /** "Add a folder": one more project beside the ones there, none of them replaced. The first of all is the chat's own. */
+  async addWorkspaceProject(dir: string): Promise<WorkspaceProject[]> {
+    const target = dir.trim();
+    if (!target || !existsSync(target) || !statSync(target).isDirectory()) throw new Error(`The folder ${target || '(none)'} does not exist on this machine.`);
+    if ((await this.settings.load()).project.rootDir?.trim()) await this.allowFolders([target]);
+    else await this.openProjectFolder(target);
+    return await this.workspaceProjects();
+  }
+
+  /**
+   * A folder the workbench reads or changes: the open one, or `dir`, another project of Settings. Any other folder is
+   * refused (`sameOpenFolder`), and one for reference only is not written to (`write`): the bot puts back every change
+   * found there after a step, the operator's too.
+   */
+  private async folderOf(dir?: string, write = false): Promise<WorkspaceInfo> {
+    let ws = await this.workspace();
+    if (dir && !sameFolder(dir, ws.dir)) {
+      const other = (await this.settings.load()).project.others.find((o) => sameFolder(o.rootDir, dir));
+      if (!other) this.sameOpenFolder(ws.dir, dir);
+      else {
+        if (write && other.readOnly) throw new Error(`${other.name} is for reference only (Settings → Projects): nothing in it is changed from here.`);
+        ws = await workspaceInfo(other.rootDir, other.name);
+      }
+    }
     if (!ws.ok) throw new Error(ws.problem ?? 'No project folder is open: open one first.');
+    return ws;
+  }
+
+  /** The folder the Git view acts in, when nothing else is changing its git; else why not. */
+  private async gitFolder(at?: string): Promise<string> {
+    const ws = await this.folderOf(at, true);
     const busy = this.branchBusy();
     if (busy) throw new Error(busy);
     return ws.dir;
@@ -1888,15 +1930,15 @@ export class OperatorService {
   }
 
   /** Files of the Git view's lists staged or unstaged; the folder's git as it is then. */
-  async gitStage(how: 'stage' | 'unstage', which: string[] | 'all'): Promise<Awaited<ReturnType<typeof workspaceGit>>> {
-    const dir = await this.gitFolder();
+  async gitStage(how: 'stage' | 'unstage', which: string[] | 'all', at?: string): Promise<Awaited<ReturnType<typeof workspaceGit>>> {
+    const dir = await this.gitFolder(at);
     await stageFiles(dir, how, which);
     return await workspaceGit(dir);
   }
 
   /** Starts a commit or a push and answers at once with it; the Git view reads it again while it runs (`gitOpState`). */
   private startGitOp(kind: GitOp['kind'], dir: string, run: (update: (patch: Partial<GitOp>) => void) => Promise<void>, extra: Partial<GitOp> = {}): GitOp {
-    const op: GitOp = { id: newId('g-'), kind, state: 'running', startedAt: new Date().toISOString(), command: kind === 'commit' ? 'git commit' : 'git push', output: '', hooks: 'none', ...extra };
+    const op: GitOp = { id: newId('g-'), dir, kind, state: 'running', startedAt: new Date().toISOString(), command: kind === 'commit' ? 'git commit' : 'git push', output: '', hooks: 'none', ...extra };
     this.gitOp = op;
     const update = (patch: Partial<GitOp>): void => {
       // A later one replaces this one only once this one has ended, so nothing is written into another's record.
@@ -1912,8 +1954,8 @@ export class OperatorService {
   }
 
   /** The operator's commit of what is staged, or of everything (`all`), with the project's hooks as `hooks`/`trust` say. */
-  async gitCommit(input: { message?: unknown; all?: unknown; hooks?: unknown; trust?: unknown }): Promise<GitOp> {
-    const dir = await this.gitFolder();
+  async gitCommit(input: { message?: unknown; all?: unknown; hooks?: unknown; trust?: unknown }, at?: string): Promise<GitOp> {
+    const dir = await this.gitFolder(at);
     const message = typeof input.message === 'string' ? input.message.slice(0, 20_000) : '';
     const all = input.all === true;
     const choice = hookChoiceOf(input);
@@ -1921,21 +1963,20 @@ export class OperatorService {
   }
 
   /** The operator's push of the branch the folder is on, to its upstream or published (see `pushAsOperator`). */
-  async gitPush(input: { hooks?: unknown; trust?: unknown }): Promise<GitOp> {
-    const dir = await this.gitFolder();
+  async gitPush(input: { hooks?: unknown; trust?: unknown }, at?: string): Promise<GitOp> {
+    const dir = await this.gitFolder(at);
     return this.startGitOp('push', dir, (update) => pushAsOperator(dir, hookChoiceOf(input), this.trustedHooks, update));
   }
 
   /** The operator's name and e-mail as git has them for the open folder's repository. */
-  async gitIdentity(): Promise<{ name: string; email: string }> {
-    const ws = await this.workspace();
-    if (!ws.ok) throw new Error(ws.problem ?? 'No project folder is open.');
+  async gitIdentity(dir?: string): Promise<{ name: string; email: string }> {
+    const ws = await this.folderOf(dir);
     return await identityOf(ws.dir);
   }
 
   /** The operator's name and e-mail set for git, in this repository or for all of theirs: what a first commit asks for. */
-  async setGitIdentity(input: { name?: unknown; email?: unknown; global?: unknown }): Promise<{ name: string; email: string }> {
-    const dir = await this.gitFolder();
+  async setGitIdentity(input: { name?: unknown; email?: unknown; global?: unknown }, at?: string): Promise<{ name: string; email: string }> {
+    const dir = await this.gitFolder(at);
     await setIdentity(dir, { name: typeof input.name === 'string' ? input.name : '', email: typeof input.email === 'string' ? input.email : '', global: input.global === true });
     return await identityOf(dir);
   }
@@ -1990,22 +2031,18 @@ export class OperatorService {
   }
 
   /** A file of the open folder as its bytes, with its type: an image a Markdown preview shows (2026-10-21). */
-  async workspaceRaw(path: string): Promise<{ bytes: Buffer; type: string }> {
-    const ws = await this.workspace();
-    if (!ws.ok) throw new Error(ws.problem ?? 'No project folder is open.');
+  async workspaceRaw(path: string, dir?: string): Promise<{ bytes: Buffer; type: string }> {
+    const ws = await this.folderOf(dir);
     return await workspaceRaw(ws.dir, path);
   }
 
-  async workspaceFiles(): Promise<{ dir: string; files: string[]; truncated: boolean }> {
-    const ws = await this.workspace();
-    if (!ws.ok) throw new Error(ws.problem ?? 'No project folder is open.');
+  async workspaceFiles(dir?: string): Promise<{ dir: string; files: string[]; truncated: boolean }> {
+    const ws = await this.folderOf(dir);
     return { dir: ws.dir, ...(await workspaceFiles(ws.dir)) };
   }
 
   async workspaceFile(path: string, dir?: string): Promise<{ path: string; text: string | null; binary: boolean; tooLarge: boolean; size: number; version?: string }> {
-    const ws = await this.workspace();
-    if (!ws.ok) throw new Error(ws.problem ?? 'No project folder is open.');
-    this.sameOpenFolder(ws.dir, dir);
+    const ws = await this.folderOf(dir);
     return await workspaceFile(ws.dir, path);
   }
 
@@ -2013,50 +2050,44 @@ export class OperatorService {
    * A file opened in one folder, read or saved after another was opened (second bug hunt, 2026-11-19): its path was
    * taken in the folder open now, and Ctrl+S wrote one folder's edit into the other's file of the same name. Refused.
    */
-  private sameOpenFolder(open: string, dir?: string): void {
-    if (dir && !sameFolder(dir, open)) throw new Error(`That file was opened in ${dir}, and the folder open now is ${open}: nothing was read or saved there. Open ${dir} again to save it.`);
+  private sameOpenFolder(open: string, dir: string): never {
+    throw new Error(`That file was opened in ${dir}, and the folder open now is ${open}: nothing was read or saved there. Open ${dir} again to save it.`);
   }
 
   /** The editor's text saved over a file of the open folder, over the version it was made on (see `saveWorkspaceFile`). */
   async saveWorkspaceFile(path: string, text: string, base?: string, dir?: string, again = false): Promise<{ path: string; version: string; size: number }> {
-    const ws = await this.workspace();
-    if (!ws.ok) throw new Error(ws.problem ?? 'No project folder is open.');
-    this.sameOpenFolder(ws.dir, dir);
+    const ws = await this.folderOf(dir, true);
     const saved = await saveWorkspaceFile(ws.dir, path, text, base, again);
     console.log(`[editor] saved ${saved.path} (${saved.size} bytes)`);
     return saved;
   }
 
   /** The open folder's git, as an IDE's Source Control view shows it (see `workspaceGit.ts`). Read-only. */
-  async workspaceGit(): Promise<Awaited<ReturnType<typeof workspaceGit>>> {
-    const ws = await this.workspace();
-    if (!ws.ok) throw new Error(ws.problem ?? 'No project folder is open.');
+  async workspaceGit(dir?: string): Promise<Awaited<ReturnType<typeof workspaceGit>>> {
+    const ws = await this.folderOf(dir);
     return await workspaceGit(ws.dir);
   }
 
   /** Everything the branch changed against a base, as a pull request shows it (see `branchChanges`). Read-only. */
-  async workspaceBranch(base?: string): Promise<Awaited<ReturnType<typeof branchChanges>>> {
-    const ws = await this.workspace();
-    if (!ws.ok) throw new Error(ws.problem ?? 'No project folder is open.');
+  async workspaceBranch(base?: string, dir?: string): Promise<Awaited<ReturnType<typeof branchChanges>>> {
+    const ws = await this.folderOf(dir);
     return await branchChanges(ws.dir, base);
   }
 
   /** The two numbers on the Git button: files not committed, and files on this branch against `base` (see `gitCounts`). */
-  async workspaceGitCounts(base?: string): Promise<Awaited<ReturnType<typeof gitCounts>>> {
-    const ws = await this.workspace();
-    if (!ws.ok) return { isRepo: false, uncommitted: 0, branch: null };
+  async workspaceGitCounts(base?: string, dir?: string): Promise<Awaited<ReturnType<typeof gitCounts>>> {
+    const ws = await this.folderOf(dir).catch(() => null);
+    if (!ws) return { isRepo: false, uncommitted: 0, branch: null };
     return await gitCounts(ws.dir, base);
   }
 
-  async workspaceCommit(sha: string): Promise<Awaited<ReturnType<typeof workspaceCommit>>> {
-    const ws = await this.workspace();
-    if (!ws.ok) throw new Error(ws.problem ?? 'No project folder is open.');
+  async workspaceCommit(sha: string, dir?: string): Promise<Awaited<ReturnType<typeof workspaceCommit>>> {
+    const ws = await this.folderOf(dir);
     return await workspaceCommit(ws.dir, sha);
   }
 
-  async workspaceGitFile(area: GitArea, path: string, commit?: string): Promise<Awaited<ReturnType<typeof workspaceGitVersions>>> {
-    const ws = await this.workspace();
-    if (!ws.ok) throw new Error(ws.problem ?? 'No project folder is open.');
+  async workspaceGitFile(area: GitArea, path: string, commit?: string, dir?: string): Promise<Awaited<ReturnType<typeof workspaceGitVersions>>> {
+    const ws = await this.folderOf(dir);
     return await workspaceGitVersions(ws.dir, area, path, commit);
   }
 

@@ -71,6 +71,8 @@ function applyLook(monaco: Monaco, editor: MonacoNs.editor.IStandaloneCodeEditor
 }
 
 export function CodeEditor({
+  dir,
+  readOnly,
   path,
   value,
   language,
@@ -81,6 +83,10 @@ export function CodeEditor({
   label,
   reset,
 }: {
+  /** The project it is in: the same path of two projects is two files. */
+  dir: string;
+  /** In a project for reference only. */
+  readOnly?: boolean;
   path: string;
   value: string;
   language: LangId;
@@ -110,10 +116,11 @@ export function CodeEditor({
       .then((monaco) => {
         if (gone || !host.current) return;
         monacoRef.current = monaco;
-        const model = monaco.editor.createModel(value, monacoLanguage(language), monaco.Uri.file(`/workspace/${path}`));
+        const model = monaco.editor.createModel(value, monacoLanguage(language), monaco.Uri.file(`/workspace/${encodeURIComponent(dir.toLowerCase())}/${path}`));
         const editor = monaco.editor.create(host.current, {
           model,
           automaticLayout: true,
+          readOnly: !!readOnly,
           ariaLabel: label,
           minimap: { enabled: true },
           scrollBeyondLastLine: false,
@@ -156,7 +163,8 @@ export function CodeEditor({
     };
     // Made once for the file; its text and language follow below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path]);
+  }, [path, dir]);
+  useEffect(() => editorRef.current?.updateOptions({ readOnly: !!readOnly }), [readOnly, ready]);
 
   /*
    * A text set from outside — read again from disk, put back — comes with a new `reset`, and replaces the editor's, as

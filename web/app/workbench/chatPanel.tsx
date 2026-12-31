@@ -25,7 +25,7 @@ export function ChatPanel({
   workspace: Workspace | null;
   composeAsk: number;
   showThread: { id: string; n: number } | null;
-  onOpenFile: (path: string) => void;
+  onOpenFile: (path: string, dir?: string) => void;
   onOpenFolder: () => void;
   onTurn: (turn: ChatTurn) => void;
   onChange: () => void;

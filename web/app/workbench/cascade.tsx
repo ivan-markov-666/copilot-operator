@@ -42,6 +42,7 @@ import { NewBranchButton } from './newBranch';
 import { ParkedCard } from '../parkedCard';
 import { afterStopCopy, cardCopy, CHOICE_KEY, FAILURE_KEY, questionCopy } from '../../lib/cardCopy';
 import { QuestionAnswers } from '../questionAnswers';
+import { folderKey } from '../../lib/drafts';
 
 const THREAD_KEY = 'cop.chat.thread';
 /** Plan mode for the next new conversation, as last chosen in this browser. */
@@ -88,11 +89,20 @@ export const chatThreadShown = (): string => kept(THREAD_KEY);
 /** What the chat shows: its latest message, `'new'` while it is on a new chat with nothing in it, or null. */
 export type ChatTurn = { sessionId: string; taskId: string } | 'new' | null;
 
-export function Cascade({ workspace, composeAsk, showThread, onOpenFile, onChange, onOpenFolder, onTurn }: { workspace: Workspace | null; composeAsk: number; /** A conversation to show, asked from outside the chat: the running one, from the status bar. */ showThread?: { id: string; n: number } | null; onOpenFile: (path: string) => void; onChange: () => void; onOpenFolder: () => void; onTurn: (turn: ChatTurn) => void }) {
+export function Cascade({ workspace, composeAsk, showThread, onOpenFile: openIn, onChange, onOpenFolder, onTurn }: { workspace: Workspace | null; composeAsk: number; /** A conversation to show, asked from outside the chat: the running one, from the status bar. */ showThread?: { id: string; n: number } | null; onOpenFile: (path: string, dir?: string) => void; onChange: () => void; onOpenFolder: () => void; onTurn: (turn: ChatTurn) => void }) {
   const { t, locale } = useT();
   const [threads, setThreads] = useState<ChatThread[]>([]);
   const [threadId, setThreadId] = useState('');
   const [session, setSession] = useState<Session | null>(null);
+  /**
+   * A conversation keeps the folder it was begun in, and its commands run there (operator, 2026-12-31: another project was
+   * opened, the conversation on the screen stayed, and its next messages went on in the folder before, with nothing
+   * saying so — the box even named the new one).
+   */
+  const own = session?.projectDir?.trim() ?? '';
+  const elsewhere = !!own && !!workspace?.ok && folderKey(own) !== folderKey(workspace.dir);
+  const worksIn = elsewhere ? own.replace(/[\\/]+$/, '').split(/[\\/]/).pop()! : (workspace?.name ?? '');
+  const onOpenFile = (path: string): void => openIn(path, own || undefined);
   /** Plan mode for a conversation not started yet; a started one has its own (`Session.planMode`). */
   const [newPlan, setNewPlan] = useState(false);
   /** The review for a conversation not started yet; a started one has its own (`Session.review`). */
@@ -179,8 +189,7 @@ export function Cascade({ workspace, composeAsk, showThread, onOpenFile, onChang
     api.skills().then((r) => setSkills(r.skills)).catch(() => undefined);
   }, []);
   /** The skills offered here: the ones for every project, and the ones for the open folder. */
-  const folderKey = (d: string): string => d.trim().replace(/[\\/]+$/, '').replace(/\//g, '\\').toLowerCase();
-  const skillsHere = skills.filter((k) => !k.projectDir || (workspace?.dir && folderKey(k.projectDir) === folderKey(workspace.dir)));
+  const skillsHere = skills.filter((k) => !k.projectDir || (!!(own || workspace?.dir) && folderKey(k.projectDir) === folderKey(own || workspace!.dir)));
 
   const readThreads = useCallback(() => api.chatThreads().then(setThreads).catch(() => undefined), []);
   usePoll(readThreads, 5000);
@@ -296,6 +305,18 @@ export function Cascade({ workspace, composeAsk, showThread, onOpenFile, onChang
     setSession(null);
     box.current?.focus();
   };
+  /*
+   * Another project opened while the page is here: what is written next is meant for it, so the chat goes to a new
+   * conversation there. One at work stays, with the line that says where it works.
+   */
+  const openedDir = useRef('');
+  useEffect(() => {
+    if (!workspace?.ok) return;
+    const before = openedDir.current;
+    openedDir.current = workspace.dir;
+    if (before && folderKey(before) !== folderKey(workspace.dir) && elsewhere && !running) fresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspace?.dir, workspace?.ok]);
   /*
    * Renaming the conversation (operator, 2026-10-26): in place of the list, its name in a box — Enter or "Save" keeps
    * it, Escape or "Cancel" leaves it as it was. Any time, working or not. The conversation in Copilot keeps its own name.
@@ -843,13 +864,23 @@ export function Cascade({ workspace, composeAsk, showThread, onOpenFile, onChang
       </div>
 
       <div className="cs-compose">
+        {elsewhere && (
+          <p className="notice caution small cs-elsewhere" role="status">
+            <span>{t('chat.elsewhere', { dir: own, open: workspace!.name })}</span>
+            {!anyRunning && (
+              <button type="button" className="small" onClick={fresh}>
+                {t('chat.newChatIn', { name: workspace!.name })}
+              </button>
+            )}
+          </p>
+        )}
         <label htmlFor="cs-input" className="sr-only">{t('chat.input')}</label>
         <textarea
           id="cs-input"
           ref={box}
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder={running ? t('chat.placeholderRunning') : workspace?.ok ? t('chat.placeholder', { folder: workspace.name }) : t('chat.placeholderNoFolder')}
+          placeholder={running ? t('chat.placeholderRunning') : workspace?.ok ? t('chat.placeholder', { folder: worksIn }) : t('chat.placeholderNoFolder')}
           disabled={busy || !workspace?.ok}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {

@@ -14,7 +14,7 @@ import { usePoll } from '../../lib/usePoll';
 import { foldRows, linesOf, sideBySide, type DiffRow } from '../../lib/lineDiff';
 import { DiffHead, DiffLine, DiffTools } from '../diffView';
 
-export function GitDiff({ area, path, commit }: { area: GitArea; path: string; commit?: string }) {
+export function GitDiff({ dir, area, path, commit }: { /** Another project of Settings than the open one. */ dir?: string; area: GitArea; path: string; commit?: string }) {
   const { t } = useT();
   const [content, setContent] = useState<ChangedFileContent | null>(null);
   const [err, setErr] = useState('');
@@ -27,13 +27,13 @@ export function GitDiff({ area, path, commit }: { area: GitArea; path: string; c
   const read = useCallback(
     () =>
       api
-        .workspaceGitFile(area, path, commit)
+        .workspaceGitFile(area, path, commit, dir)
         .then((c) => {
           setContent(c);
           setErr('');
         })
         .catch((e: unknown) => setErr((e as Error).message)),
-    [area, path, commit],
+    [dir, area, path, commit],
   );
   useEffect(() => {
     setContent(null);
